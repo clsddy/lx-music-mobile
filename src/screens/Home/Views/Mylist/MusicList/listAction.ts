@@ -11,6 +11,8 @@ import type { SelectInfo } from './ListMenu'
 import { type Metadata } from '@/components/MetadataEditModal'
 import musicSdk from '@/utils/musicSdk'
 import { getListMusicSync } from '@/utils/listManage'
+import { downloadMusicToLocal, isMusicDownloading } from '@/core/music/downloader'
+import { type DownloadSelection } from '@/core/music/downloadInfo'
 import { clearMusicUrlByMusic } from '@/utils/data'
 
 export const handlePlay = (listId: SelectInfo['listId'], index: SelectInfo['index']) => {
@@ -45,7 +47,6 @@ export const handleUpdateMusicPosition = (position: number, listId: SelectInfo['
     void updateListMusicPosition(listId, position, selectedList.map(s => s.id))
     onCancelSelect()
   } else {
-    // console.log(listId, position, [musicInfo.id])
     void updateListMusicPosition(listId, position, [musicInfo.id])
   }
 }
@@ -72,6 +73,20 @@ export const handleShare = (musicInfo: SelectInfo['musicInfo']) => {
   shareMusic(settingState.setting['common.shareType'], settingState.setting['download.fileName'], musicInfo)
 }
 
+export const handleDownload = async(musicInfo: SelectInfo['musicInfo'], selection: DownloadSelection) => {
+  if (musicInfo.source == 'local') return
+  if (isMusicDownloading(musicInfo)) {
+    toast(global.i18n.t('download_start', { name: musicInfo.name }))
+    return
+  }
+  try {
+    await downloadMusicToLocal(musicInfo, selection)
+  } catch (err) {
+    console.error(err)
+    toast(err instanceof Error && err.message ? err.message : global.i18n.t('download_failed'), 'long')
+  }
+}
+
 
 export const searchListMusic = (list: LX.Music.MusicInfo[], text: string) => {
   const fullMathNameResults = new Set<LX.Music.MusicInfo>()
@@ -88,7 +103,7 @@ export const searchListMusic = (list: LX.Music.MusicInfo[], text: string) => {
     }
   }
   let result: LX.Music.MusicInfo[] = []
-  let rxp = new RegExp(text.split('').map(s => s.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join('.*') + '.*', 'i')
+  const rxp = new RegExp(text.split('').map(s => s.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join('.*') + '.*', 'i')
   for (const mInfo of list) {
     if (fullMathNameResults.has(mInfo) || fullMathSingerResults.has(mInfo) || fullMathAlbumResults.has(mInfo)) continue
 

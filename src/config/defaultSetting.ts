@@ -3,7 +3,7 @@ const defaultSetting: LX.AppSetting = {
   'common.isAutoTheme': false,
   'common.langId': null,
   'common.apiSource': '',
-  'common.sourceNameType': 'alias',
+  'common.sourceNameType': 'real',
   'common.shareType': 'system',
   'common.isAgreePact': false,
   'common.autoHidePlayBar': true,
@@ -18,7 +18,7 @@ const defaultSetting: LX.AppSetting = {
   'player.startupAutoPlay': false,
   'player.startupPushPlayDetailScreen': false,
   'player.togglePlayMethod': 'listLoop',
-  'player.playQuality': '128k',
+  'player.playQuality': '320k',
   'player.isSavePlayTime': false,
   'player.volume': 1,
   'player.playbackRate': 1,
@@ -34,6 +34,7 @@ const defaultSetting: LX.AppSetting = {
   'player.isS2t': false,
   'player.isShowBluetoothLyric': false,
   'player.isShowBluetoothFullLyric': false,
+  'player.isShowCarwithLyric': false,
 
   // 'playDetail.isZoomActiveLrc': false,
   // 'playDetail.isShowLyricProgressSetting': false,
@@ -69,6 +70,14 @@ const defaultSetting: LX.AppSetting = {
   'list.addMusicLocationType': 'top',
 
   'download.fileName': '歌名 - 歌手',
+  'download.writeMetadata': true,
+  'download.savePath': '',
+  'download.quality': '320k',
+  'download.isEmbedPic': false,
+  'download.isEmbedLyric': false,
+  'download.isEmbedLyricTranslation': false,
+  'download.isEmbedLyricRoma': false,
+  'download.isEmbedLyricAwlrc': false,
 
   'sync.enable': false,
 
