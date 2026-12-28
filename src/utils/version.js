@@ -1,3 +1,4 @@
+import { Linking, Platform } from 'react-native'
 import { checkUrl, httpGet } from '@/utils/request'
 import { name } from '../../package.json'
 import { downloadFile, hash, removeMusicDownloadTarget, temporaryDirectoryPath } from '@/utils/fs'
@@ -6,7 +7,7 @@ import { APP_PROVIDER_NAME } from '@/config/constant'
 import releaseChannels from '../../release-channels.json'
 
 // fork：检查更新只看自己的仓库；GitHub 仓库 slug 仍保持 package.json 的 name（lx-music-mobile）
-const FORK_OWNER = 'Pride-lee'
+const FORK_OWNER = 'clsddy'
 const FORK_REPO = name
 const releaseAssets = new Map()
 
@@ -33,6 +34,12 @@ const getRelease = async(version, releaseSuffix) => {
   }
   return release
 }
+
+export const isInternalUpdateSupported = Platform.OS == 'android'
+// iOS 无法安装 APK，只跳转到本 fork 的发布页
+export const openReleasePage = async(version) => Linking.openURL(version
+  ? `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases/tag/v${encodeURIComponent(version)}`
+  : `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases`)
 
 const abis = [
   'arm64-v8a',
@@ -203,6 +210,8 @@ const runDownload = async(version, onDownload) => {
 }
 
 export const downloadNewVersion = (version, onDownload = noop) => {
+  // iOS 无法安装 APK，只跳转到本 fork 的发布页
+  if (!isInternalUpdateSupported) return openReleasePage(version)
   // Reopening the modal must not start two writers for the same APK.
   if (!downloadTask) {
     downloadTask = runDownload(version, onDownload).finally(() => { downloadTask = null })
@@ -211,6 +220,10 @@ export const downloadNewVersion = (version, onDownload = noop) => {
 }
 
 export const updateApp = async() => {
+  if (!isInternalUpdateSupported) {
+    await openReleasePage()
+    return
+  }
   if (!apkSavePath) throw new Error('apk Save Path is null')
   await installApk(apkSavePath, APP_PROVIDER_NAME)
 }

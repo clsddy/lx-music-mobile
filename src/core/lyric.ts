@@ -2,6 +2,7 @@ import {
   play as lrcPlay,
   setLyric as lrcSetLyric,
   pause as lrcPause,
+  onLyricPlay as onPluginLyricPlay,
   setPlaybackRate as lrcSetPlaybackRate,
   toggleTranslation as lrcToggleTranslation,
   toggleRoma as lrcToggleRoma,
@@ -15,9 +16,28 @@ import {
   toggleDesktopLyricTranslation,
   toggleDesktopLyricRoma,
 } from '@/core/desktopLyric'
-import { getPosition } from '@/plugins/player'
+import { getPosition, updateNowPlayingTitles } from '@/plugins/player/utils'
 import playerState from '@/store/player/state'
 import { setCarLyric } from '@/plugins/player/carLyric'
+import { getLyricPayload } from '@/core/lyricInfo'
+import settingState from '@/store/setting/state'
+
+const getReliableLyricPosition = async() => {
+  const progressPosition = Math.max(playerState.progress.nowPlayTime, 0)
+  const playerPosition = await getPosition().catch(() => progressPosition)
+
+  // Right after switching songs, progress belongs to the new song and is reset
+  // immediately, while native/player position may still transiently report the
+  // previous song. In that window, always trust the new track progress.
+  if (progressPosition <= 1) {
+    if (playerPosition > 5) return progressPosition
+    return Math.max(progressPosition, 0)
+  }
+  if (playerPosition <= 0) return progressPosition
+
+  if (Math.abs(playerPosition - progressPosition) > 2) return progressPosition
+  return playerPosition
+}
 
 /**
  * init lyric
@@ -35,6 +55,11 @@ const handleSetLyric = async(lyric: string, translation = '', romalrc = '') => {
   setCarLyric(lyric)
   lrcSetLyric(lyric, translation, romalrc)
   await setDesktopLyric(lyric, translation, romalrc)
+  if (settingState.setting['player.isShowBluetoothFullLyric']) {
+    void updateNowPlayingTitles({
+      lyric,
+    })
+  }
 }
 
 /**
@@ -54,6 +79,8 @@ export const pause = () => {
   void pauseDesktopLyric()
 }
 
+export const onLyricPlay = onPluginLyricPlay
+
 /**
  * stop lyric
  */
@@ -70,7 +97,7 @@ export const setPlaybackRate = async(playbackRate: number) => {
   await setDesktopLyricPlaybackRate(playbackRate)
   if (playerState.isPlay) {
     setTimeout(() => {
-      void getPosition().then((position) => {
+      void getReliableLyricPosition().then((position) => {
         handlePlay(position * 1000)
       })
     })
@@ -98,20 +125,30 @@ export const toggleRoma = async(isShowLyricRoma: boolean) => {
 }
 
 export const play = () => {
-  void getPosition().then((position) => {
+  void getReliableLyricPosition().then((position) => {
     handlePlay(position * 1000)
   })
+}
+
+export const seek = (time: number) => {
+  pause()
+  setTimeout(() => {
+    handlePlay(time * 1000)
+    if (!playerState.isPlay) {
+      setTimeout(() => {
+        pause()
+      })
+    }
+  }, 60)
 }
 
 
 export const setLyric = async() => {
   if (!playerState.musicInfo.id) return
-  if (playerState.musicInfo.lrc) {
-    let tlrc = ''
-    let rlrc = ''
-    if (playerState.musicInfo.tlrc) tlrc = playerState.musicInfo.tlrc
-    if (playerState.musicInfo.rlrc) rlrc = playerState.musicInfo.rlrc
-    await handleSetLyric(playerState.musicInfo.lrc, tlrc, rlrc)
+  const { lyric, tlrc, rlrc } = getLyricPayload(playerState.musicInfo)
+  // 无歌词时也要走一次 handleSetLyric('')，Pride-lee 借此清空车载歌词
+  if (lyric) {
+    await handleSetLyric(lyric, tlrc, rlrc)
   } else await handleSetLyric('')
 
   if (playerState.isPlay) play()

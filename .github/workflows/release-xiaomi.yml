@@ -4,9 +4,6 @@ name: Build (Xiaomi)
 # Historical -xiaomi releases remain unchanged.
 
 on:
-  push:
-    branches:
-      - xiaomi
   workflow_dispatch:
     inputs:
       draft:

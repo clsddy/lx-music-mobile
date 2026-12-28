@@ -12,8 +12,6 @@ name: Sync Upstream
 #   此时由 PAT 推送的 commit 会按正常用户事件触发 release.yml。
 
 on:
-  schedule:
-    - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
       upstream_branch:

@@ -3,7 +3,10 @@ import BackgroundTimer from 'react-native-background-timer'
 import { addLyricPlayHook } from '@/plugins/lyric'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
+import { Platform } from 'react-native'
 
+// 车载歌词依赖 postinstall 给 react-native-track-player 打的 Android Java 补丁；iOS 原生没有这些字段，不能往原生推元数据
+const isCarLyricSupported = Platform.OS === 'android'
 let initialized = false
 let musicId: string | null = null
 let whole = ''
@@ -55,6 +58,7 @@ const refresh = () => {
 }
 
 export const setCarLyric = (lyric: string) => {
+  if (!isCarLyricSupported) return
   musicId = lyric ? playerState.musicInfo.id : null
   whole = lyric
   line = ''
@@ -63,7 +67,7 @@ export const setCarLyric = (lyric: string) => {
 }
 
 export const initCarLyric = () => {
-  if (initialized) return
+  if (initialized || !isCarLyricSupported) return
   initialized = true
   addLyricPlayHook((_index, text) => {
     line = text ?? ''

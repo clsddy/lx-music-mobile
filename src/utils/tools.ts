@@ -58,14 +58,16 @@ export const TEMP_FILE_PATH = temporaryDirectoryPath + '/tempFile'
 //   // return windowSize
 // }
 
-export const checkStoragePermissions = async() => PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE)
+export const checkStoragePermissions = async() => {
+  if (!isAndroid) return true
+  return PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE)
+}
 
 /**
  * 请求 Android 读写外部存储权限（写入公共 Download 等）。非 Android 直接视为已授权。
  */
 export const requestStoragePermission = async() => {
-  if (Platform.OS !== 'android') return true
-
+  if (!isAndroid) return true
   const isGranted = await checkStoragePermissions()
   if (isGranted) return isGranted
 
@@ -112,6 +114,10 @@ export const requestStoragePermission = async() => {
  * @param position 位置
  */
 export const toast = (message: string, duration: 'long' | 'short' = 'short', position: 'top' | 'center' | 'bottom' = 'bottom') => {
+  if (!isAndroid) {
+    console.log(`[toast:${duration}:${position}] ${message}`)
+    return
+  }
   let _duration
   switch (duration) {
     case 'long':
@@ -154,7 +160,7 @@ export const assertApiSupport = (source: LX.Source): boolean => {
 // }
 
 export const exitApp = () => {
-  BackHandler.exitApp()
+  if (isAndroid) BackHandler.exitApp()
 }
 
 export const handleSaveFile = async(path: string, data: any) => {

@@ -16,6 +16,9 @@ function setup(options = {}) {
   const mocks = {
     '@/utils': { compareVer() {} },
     '@/utils/version': {
+      // 合并 iOS 适配后 version.ts 会按平台分流更新流程，这里按 Android 走应用内更新
+      isInternalUpdateSupported: true,
+      async openReleasePage() {},
       async downloadNewVersion(version, progress) {
         downloads++
         progress(100, 50)

@@ -38,6 +38,7 @@ function setup(enabled = false, options = {}) {
   const player = {
     musicInfo: { id: 'song-a', lrc, name: 'Song', singer: 'Artist', album: 'Album' },
     isPlay: false,
+    progress: { nowPlayTime: 0 },
   }
   let timerId = 0
   let playHook
@@ -69,6 +70,7 @@ function setup(enabled = false, options = {}) {
   const api = loadTs('src/plugins/player/carLyric.ts', {
     'react-native-track-player': trackPlayer,
     'react-native-background-timer': backgroundTimer,
+    'react-native': { Platform: { OS: 'android' } },
     '@/plugins/lyric': lyricPlugin,
     '@/store/player/state': player,
     '@/store/setting/state': settings,
@@ -78,6 +80,14 @@ function setup(enabled = false, options = {}) {
 
   const core = loadTs('src/core/lyric.ts', {
     '@/plugins/lyric': lyricPlugin,
+    // 合并 iOS 适配后 core/lyric.ts 经 getLyricPayload 取歌词文本，语义与 src/core/lyricInfo.ts 一致
+    '@/core/lyricInfo': {
+      getLyricPayload: (info) => ({
+        lyric: info.lxlrc?.trim() ? info.lxlrc : info.lrc?.trim() ? info.lrc : '',
+        tlrc: info.tlrc?.trim() ? info.tlrc : '',
+        rlrc: info.rlrc?.trim() ? info.rlrc : '',
+      }),
+    },
     '@/core/desktopLyric': {
       async setDesktopLyric() { await options.setDesktopLyric?.() },
       async playDesktopLyric() {},
@@ -86,7 +96,10 @@ function setup(enabled = false, options = {}) {
     '@/plugins/player': { getPosition: async() => 0 },
     '@/store/player/state': player,
     '@/store/setting/state': settings,
-    '@/plugins/player/utils': trackPlayer,
+    '@/plugins/player/utils': {
+      ...trackPlayer,
+      getPosition: async() => 0,
+    },
     '@/plugins/player/carLyric': api,
   }, globals)
   appEvents.on('stop', core.stop)
@@ -313,20 +326,51 @@ test('playlist creation and metadata refresh carry car lyrics through cover/titl
   h.line('First line')
   const queue = []
   const metadata = []
+  let currentTrackIndex = -1
+  const noopAsync = async() => {}
   Object.assign(h.trackPlayer, {
     State: { Playing: 'playing' },
     async add(tracks) { queue.push(...tracks) },
     async getQueue() { return queue },
-    async skip() {},
+    async getCurrentTrack() { return currentTrackIndex },
+    async skip(index) { currentTrackIndex = index },
+    async getDuration() { return 0 },
     async getState() { return 'playing' },
+    async updateMetadataForTrack() {},
     async updateNowPlayingMetadata(data) { metadata.push({ ...data }) },
+  })
+  const seek = {
+    getAccuratePosition: async() => 0,
+    seekToTime: noopAsync,
+  }
+  const trackPlayerCore = loadTs('src/plugins/player/trackPlayerCore.ts', {
+    'react-native-track-player': h.trackPlayer,
+    '@/config': { defaultUrl: 'file:///empty.mp3' },
+    'react-native': { NativeModules: {}, Platform: { OS: 'android' } },
+    '@/store/setting/state': h.settings,
+    '@/store/player/state': h.player,
+    './seek': seek,
+    './carLyric': h.api,
+    '@/utils/nativeModules/nowPlaying': {
+      async clearNowPlayingInfo() {},
+      async updateNowPlayingInfo() {},
+    },
   })
   const playlist = loadTs('src/plugins/player/playList.ts', {
     'react-native-track-player': h.trackPlayer,
+    'react-native': { Platform: { OS: 'android' } },
     'react-native-background-timer': h.backgroundTimer,
     '@/config': { defaultUrl: 'file:///empty.mp3' },
-    '@/store/player/state': h.player,
     '@/store/setting/state': h.settings,
+    '@/store/player/state': h.player,
+    '@/core/player/timeline': { getTimelineDuration: () => 0 },
+    './seek': seek,
+    './nativeFlac': {
+      getNativeFlacPosition: async() => 0,
+      isNativeFlacActive: () => false,
+    },
+    './trackPlayerCore': trackPlayerCore,
+    './engine/resourceLoader': { loadPlaybackResource: noopAsync },
     './carLyric': h.api,
   })
   const song = { id: 'song-a', name: 'Song', singer: 'Artist', meta: { albumName: 'Album' } }

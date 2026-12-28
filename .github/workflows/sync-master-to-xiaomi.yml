@@ -12,9 +12,6 @@ name: Sync master -> xiaomi
 #   此时 PAT 推送的提交会按正常用户事件触发 release-xiaomi.yml。
 
 on:
-  push:
-    branches:
-      - master
   workflow_dispatch:
     inputs:
       run_release:

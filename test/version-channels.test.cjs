@@ -85,6 +85,8 @@ async function loadUpdater(applicationId, options = {}) {
       },
     },
     '@/config/constant': { APP_PROVIDER_NAME: `${applicationId}.provider` },
+    // version.js 合并 iOS 适配后通过 Platform / Linking 处理非 Android 平台
+    'react-native': { Platform: { OS: 'android' }, Linking: { async openURL() {} } },
   }
   const context = vm.createContext({ console })
   const updater = new vm.SourceTextModule(source, { context })
@@ -107,7 +109,7 @@ for (const [name, channel] of Object.entries(channels)) {
     assert.ok(updater.requests[0].includes(`/${channel.updateBranch}/publish/version.json`))
     const apiRequests = updater.requests.filter(url => url.startsWith('https://api.github.com/'))
     if (channel.releaseSuffix) {
-      assert.deepEqual(apiRequests, [`https://api.github.com/repos/Pride-lee/${repo}/releases/tags/v${version}${channel.releaseSuffix}`])
+      assert.deepEqual(apiRequests, [`https://api.github.com/repos/clsddy/${repo}/releases/tags/v${version}${channel.releaseSuffix}`])
     } else {
       assert.deepEqual(apiRequests, [])
     }
@@ -121,7 +123,7 @@ for (const [name, channel] of Object.entries(channels)) {
       assert.equal(updater.installs.length, 0)
       await updater.api.updateApp()
       assert.deepEqual(updater.downloads, [{
-        url: `https://github.com/Pride-lee/${repo}/releases/download/v${version}${channel.releaseSuffix}/${repo}-v${version}-${abi}${channel.releaseSuffix}.apk`,
+        url: `https://github.com/clsddy/${repo}/releases/download/v${version}${channel.releaseSuffix}/${repo}-v${version}-${abi}${channel.releaseSuffix}.apk`,
         savePath: `/cache/${channel.applicationId}-update.apk`,
       }])
       assert.deepEqual(updater.installs, [{
@@ -193,7 +195,7 @@ for (const name of ['luna', 'kuwo']) {
       const updater = await loadUpdater(channel.applicationId, { rateLimited: status })
       assert.equal((await updater.api.getVersionInfo()).version, version)
       assert.deepEqual(updater.availabilityChecks, [
-        `https://github.com/Pride-lee/${repo}/releases/download/v${version}${channel.releaseSuffix}/${repo}-v${version}-arm64-v8a${channel.releaseSuffix}.apk`,
+        `https://github.com/clsddy/${repo}/releases/download/v${version}${channel.releaseSuffix}/${repo}-v${version}-arm64-v8a${channel.releaseSuffix}.apk`,
       ])
       assert.equal(updater.requests.filter(url => url.startsWith('https://api.github.com/')).length, 1)
     })
@@ -237,7 +239,7 @@ test('network and HTTP failures retry without changing package channel', async()
   await updater.api.downloadNewVersion(version)
   assert.equal(updater.downloads.length, 3)
   assert.equal(updater.downloads[0].url, updater.downloads[1].url)
-  assert.match(updater.downloads[2].url, /api\.github\.com\/repos\/Pride-lee\/lx-music-mobile\/releases\/assets\/100$/)
+  assert.match(updater.downloads[2].url, /api\.github\.com\/repos\/clsddy\/lx-music-mobile\/releases\/assets\/100$/)
   assert.equal(updater.downloads[2].headers.Accept, 'application/octet-stream')
   assert.equal(updater.installs.length, 0)
   assert.ok(updater.requests.every(url => url.endsWith('-xiaomi-kuwo')))
@@ -296,7 +298,7 @@ test('browser fallback uses the installed package release, never latest across c
   for (const channel of Object.values(channels)) {
     const updater = await loadUpdater(channel.applicationId)
     assert.equal(updater.api.getReleasePageUrl(version),
-      `https://github.com/Pride-lee/${repo}/releases/tag/v${version}${channel.releaseSuffix}`)
+      `https://github.com/clsddy/${repo}/releases/tag/v${version}${channel.releaseSuffix}`)
   }
 })
 

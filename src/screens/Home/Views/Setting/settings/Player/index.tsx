@@ -15,7 +15,9 @@ import IsShowLyricRoma from './IsShowLyricRoma'
 import IsS2T from './IsS2T'
 import MaxCache from './MaxCache'
 import { useI18n } from '@/lang'
+import { Platform } from 'react-native'
 import Download from '../Download'
+import { isBluetoothLyricSupported } from '@/utils/nativeModules/lyricDesktop'
 
 
 export default memo(() => {
@@ -27,9 +29,14 @@ export default memo(() => {
       <IsAutoCleanPlayedList />
       <IsHandleAudioFocus />
       <IsEnableAudioOffload />
-      <IsShowBluetoothLyric />
-      <IsShowBluetoothFullLyric />
-      <IsShowCarwithLyric />
+      {isBluetoothLyricSupported ? (
+        <>
+          <IsShowBluetoothLyric />
+          <IsShowBluetoothFullLyric />
+        </>
+      ) : null}
+      {/* 车载歌词依赖 postinstall 给 react-native-track-player 打的 Android Java 补丁，iOS 原生没有对应字段 */}
+      {Platform.OS === 'android' ? <IsShowCarwithLyric /> : null}
       <IsShowNotificationImage />
       <IsShowLyricTranslation />
       <IsShowLyricRoma />
