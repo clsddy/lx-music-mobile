@@ -30,6 +30,8 @@ npm run verify
 - DerivedData、xcarchive、IPA、APK、JS bundle
 - `ios/.xcode.env.local`、本机 Gradle 缓存和 `local.properties`
 
+`ios` 分支上的 `ios/Podfile.lock`、`ios/LxMusicMobile.xcworkspace/contents.xcworkspacedata`、`ios/LxMusicMobile/PrivacyInfo.xcprivacy` 以及 `project.pbxproj` 的 CocoaPods 集成改动受版本控制。它们由 `pod install` 首次生成或更新后应当保持提交状态，不要清理或忽略，否则每次 `verify:ios` 都会弄脏工作区。
+
 `dependencies-patch.js` 对 `node_modules` 的修改属于安装步骤，不是 Git 改动。`src/theme/themes/themes.ts` 是例外：它由 `npm run build:theme` 生成但受版本控制，不手改。
 
 ## Change boundaries
