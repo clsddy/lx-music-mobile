@@ -49,6 +49,6 @@ npm run verify
 - `publish/version.json` 和 `publish/changeLog.md`
 - 平台 tag（`v*`、`ios-v*`、未来 `macos-v*`）
 - `release-channels.json` 中的包名、更新分支和资源后缀
-- Android keystore 或 Apple 签名、bundle ID 与分发方式
+- Android keystore；iOS 统一使用 bundle ID `cn.toside.music.mobile`，当前正式分发方式为无签名侧载（见 `docs/release-channels.md`）
 
 现有 Android/iOS 包身份被已安装客户端和签名链依赖，不能在仓库迁移时顺手更改。迁移规则见 `docs/release-channels.md`。
