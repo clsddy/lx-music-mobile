@@ -21,11 +21,13 @@ const lrcTools = {
   init() {
     if (this.isInited) return
     this.isInited = true
-    this.lrc = new Lyric({
+    // lrc-file-parser 的运行时支持 offset，但当前发布类型没有声明该字段。
+    const parserOptions = {
       onPlay: this.onPlay.bind(this),
       onSetLyric: this.onSetLyric.bind(this),
       offset: 100, // offset time(ms), default is 150 ms
-    })
+    }
+    this.lrc = new Lyric(parserOptions)
   },
   onPlay(line: number, text: string) {
     this.currentLineData.line = line
