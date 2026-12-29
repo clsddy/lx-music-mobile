@@ -4125,22 +4125,15 @@ RCT_REMAP_METHOD(openDocument, openDocument:(NSDictionary *)options resolver:(RC
       self.pickerController = picker;
       self.pickerPresenting = NO;
     }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      if (self.pickerPresenting && self.pickerController == nil) {
-        [self rejectPickerWithCode:@"picker_present" message:@"File picker did not finish presenting" error:LXError(@"picker_present", @"File picker did not finish presenting")];
-      }
-    });
   });
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-  [controller dismissViewControllerAnimated:YES completion:nil];
   [self rejectPickerWithCode:@"picker_cancelled" message:@"Document selection was cancelled" error:LXError(@"picker_cancelled", @"Document selection was cancelled")];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
   NSURL *pickedURL = urls.firstObject;
-  [controller dismissViewControllerAnimated:YES completion:nil];
 
   if (pickedURL == nil) {
     [self rejectPickerWithCode:@"picker_empty" message:@"No document was selected" error:LXError(@"picker_empty", @"No document was selected")];
@@ -4798,24 +4791,15 @@ RCT_REMAP_METHOD(selectRoot, selectRootWithResolver:(RCTPromiseResolveBlock)reso
       self.pickerController = picker;
       self.pickerPresenting = NO;
     }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      if (self.pickerPresenting && self.pickerController == nil) {
-        [self rejectPickerWithCode:@"picker_present"
-                           message:@"Folder picker did not finish presenting"
-                             error:LXError(@"picker_present", @"Folder picker did not finish presenting")];
-      }
-    });
   });
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-  [controller dismissViewControllerAnimated:YES completion:nil];
   [self rejectPickerWithCode:@"picker_cancelled" message:@"Folder selection was cancelled" error:LXError(@"picker_cancelled", @"Folder selection was cancelled")];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
   NSURL *rootURL = urls.firstObject;
-  [controller dismissViewControllerAnimated:YES completion:nil];
   if (rootURL == nil) {
     [self rejectPickerWithCode:@"picker_empty" message:@"No folder was selected" error:LXError(@"picker_empty", @"No folder was selected")];
     return;

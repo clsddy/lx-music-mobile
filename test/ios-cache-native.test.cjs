@@ -35,6 +35,18 @@ test('document folder access is bookmark-backed, leased and coordinated', () => 
   assert.match(statItemSource, /@"classification": classification/)
 })
 
+test('iOS document pickers leave dismissal to UIKit and do not reject slow presentations', () => {
+  for (const implementation of ['FilePickerModule', 'DocumentFolderModule']) {
+    const start = source.indexOf(`@implementation ${implementation}`)
+    assert.notEqual(start, -1, `${implementation} implementation missing`)
+    const end = source.indexOf('@end', start)
+    assert.notEqual(end, -1, `${implementation} implementation end missing`)
+    const body = source.slice(start, end)
+    assert.doesNotMatch(body, /dismissViewControllerAnimated/)
+    assert.doesNotMatch(body, /did not finish presenting/)
+  }
+})
+
 test('native FLAC cache publication enforces single-response completeness gates', () => {
   assert.match(source, /httpResponse\.statusCode == 200/)
   assert.match(source, /contentRange\.length == 0/)
