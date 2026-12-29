@@ -80,6 +80,7 @@ export const storageDataPrefix = {
   dislikeList: '@dislike_list',
 
   userApi: '@user_api__',
+  downloadRootPrompted: '@download_root_prompted',
 } as const
 
 // v0.x.x 版本的 data keys

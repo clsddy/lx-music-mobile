@@ -72,16 +72,24 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
 }): Promise<string> => {
+  return getMusicUrlInfo({ musicInfo, isRefresh, allowToggleSource, onToggleSource }).then(({ url }) => url)
+}
+
+export const getMusicUrlInfo = async({ musicInfo, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
+  musicInfo: LX.Music.MusicInfoLocal
+  isRefresh: boolean
+  onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
+  allowToggleSource?: boolean
+}): Promise<{ url: string, quality: LX.Quality | null }> => {
   if (!isRefresh) {
     const path = await getLocalFilePath(musicInfo)
-    // console.log(path)
-    if (path) return path
+    if (path) return { url: path, quality: null }
   }
 
   try {
     return await getOnlineOtherSourceMusicUrlByLocal(musicInfo, isRefresh).then(({ url, quality, isFromCache }) => {
       if (!isFromCache) void saveMusicUrl(musicInfo, quality, url)
-      return url
+      return { url, quality }
     })
   } catch {}
 
@@ -94,7 +102,7 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
       if (!isFromCache) void saveMusicUrl(targetMusicInfo, targetQuality, url)
 
       // TODO: save url ?
-      return url
+      return { url, quality: targetQuality }
     })
   })
 }

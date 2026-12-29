@@ -166,12 +166,82 @@ function downloaderSetup(options = {}) {
   const stopped = []
   const notices = []
   const refreshed = []
+  const cacheRemoved = []
+  const entries = new Map()
+  const reservedNames = new Set()
+  let stagingCounter = 0
   const settings = {
     'download.fileName': '歌名 - 歌手', 'download.quality': '128k', 'download.savePath': '/downloads',
     'download.writeMetadata': true, 'download.isEmbedPic': false, 'download.isEmbedLyric': false,
     ...options.settings,
   }
   const jobs = new Map()
+  const manual = {
+    async resolveByIdentity() { return null },
+    getEntryById(id) { return entries.get(id) ?? null },
+    async getEntryPath(id) { return entries.get(id)?.path ?? null },
+    async createStagingDownload({ baseName, extension, identityKey }) {
+      let fileName = `${baseName}.${extension}`
+      let index = 1
+      while (reservedNames.has(fileName) || files.has(`/downloads/${fileName}`)) {
+        fileName = `${baseName} (${index++}).${extension}`
+      }
+      reservedNames.add(fileName)
+      const directory = `/downloads/.lxmusic/staging/${++stagingCounter}`
+      return {
+        directory,
+        partPath: `${directory}/${fileName}.part`,
+        audioPath: `${directory}/${fileName}`,
+        audioFileName: fileName,
+        identityKey,
+        ext: extension,
+        sidecarGroup: { metadata: `${fileName}.lxmeta.json`, lyric: `${fileName}.lrc`, covers: [] },
+      }
+    },
+    async copyCachedAudioIntoStaging(staging, sourcePath) {
+      files.add(staging.partPath)
+      await this.finalizeStagedAudio(staging)
+    },
+    async finalizeStagedAudio(staging) {
+      files.delete(staging.partPath)
+      files.add(staging.audioPath)
+    },
+    async writeStagingIdentity() {},
+    async publishStaging(staging, identity) {
+      if (!files.has(staging.audioPath)) throw new Error('missing staged audio')
+      const path = `/downloads/${staging.audioFileName}`
+      files.delete(staging.audioPath)
+      files.add(path)
+      const id = `manual:${identity.source}:${identity.musicId}:${identity.quality}`
+      const entry = { id, path, size: 100, ext: staging.ext, status: 'complete' }
+      entries.set(id, entry)
+      reservedNames.delete(staging.audioFileName)
+      return entry
+    },
+    async releaseStaging(staging) {
+      for (const file of [...files]) {
+        if (file === staging.partPath || file === staging.audioPath) files.delete(file)
+      }
+      reservedNames.delete(staging.audioFileName)
+    },
+    async removeEntry(id) {
+      const entry = entries.get(id)
+      if (!entry) return
+      files.delete(entry.path)
+      entries.delete(id)
+    },
+  }
+  const onlineCache = {
+    async acquire() {
+      return options.cacheLease
+        ? { ...options.cacheLease, release() { options.cacheLease.release?.() } }
+        : null
+    },
+    async remove(key) {
+      cacheRemoved.push(key)
+      return true
+    },
+  }
   const api = load('src/core/music/downloader.ts', {
     'react-native': { Platform: { OS: 'android' }, Linking: { async openSettings() {} } },
     './downloadInfo': {
@@ -180,6 +250,17 @@ function downloaderSetup(options = {}) {
     },
     './online': { async getPicUrl() { return null }, async getLyricInfo() { return { lyric: '[00:00]Lyric' } } },
     '@/store/setting/state': { setting: settings },
+    '@/core/mediaLibrary/runtime': {
+      async getManualLibrary() { return manual },
+      async getOnlineCache() { return onlineCache },
+    },
+    '@/core/mediaLibrary/identity': {
+      getCanonicalIdentity(musicInfo, quality) { return { source: musicInfo.source, musicId: musicInfo.id, quality } },
+      getCanonicalKeyFromIdentity(identity) { return `${identity.source}:${identity.musicId}:${identity.quality}` },
+    },
+    '@/core/mediaLibrary/audioValidation': {
+      isRejectedTextContentType(value) { return /^(?:text\/|application\/(?:json|xml))/i.test(value) },
+    },
     '@/utils/fs': {
       async ensureMusicDownloadDirectory(savePath) { return savePath },
       async existsMusicDownloadTarget(file) { return files.has(file) },
@@ -220,7 +301,7 @@ function downloaderSetup(options = {}) {
   }, {
     global: { lx: { qualityList: { kw: ['128k', '320k', 'flac', 'master'] } }, i18n, app_event: { downloadListUpdate() {} } },
   })
-  return { ...api, files, downloads, settings, tags, stopped, notices, refreshed, jobs }
+  return { ...api, files, downloads, settings, tags, stopped, notices, refreshed, cacheRemoved, jobs }
 }
 
 test('selected quality reaches the download and real metadata writer', async() => {
@@ -278,7 +359,12 @@ test('metadata failure keeps audio and appears in completion status', async() =>
 })
 
 test('HTTP errors, empty files and HTML responses remove partial downloads', async() => {
-  for (const options of [{ statusCode: 403 }, { bytesWritten: 0 }, { headers: { 'Content-Type': 'text/html' } }]) {
+  for (const options of [
+    { statusCode: 403 },
+    { bytesWritten: 0 },
+    { bytesWritten: 99 },
+    { headers: { 'Content-Type': 'text/html' } },
+  ]) {
     const setup = downloaderSetup(options)
     await assert.rejects(setup.downloadMusicToLocal(song(), selection()))
     assert.equal(setup.files.size, 0)
@@ -288,12 +374,30 @@ test('HTTP errors, empty files and HTML responses remove partial downloads', asy
   }
 })
 
+test('a complete online cache entry promotes to a manual download without another audio request', async() => {
+  let releases = 0
+  const cacheLease = {
+    filePath: '/cache/lxmusic/online/aa/hash.mp3',
+    key: 'kw:1:320k',
+    size: 100,
+    ext: 'mp3',
+    release() { releases++ },
+  }
+  const setup = downloaderSetup({ cacheLease })
+  const result = await setup.downloadMusicToLocal(song(), selection())
+  assert.equal(result, '/downloads/Song - Artist.mp3')
+  assert.equal(setup.downloads.length, 0)
+  assert.deepEqual(setup.cacheRemoved, ['kw:1:320k'])
+  assert.equal(releases, 1)
+  assert.equal(setup.getDownloadTasks()[0].status, 'completed')
+})
+
 test('removing an active download stops even job zero and cleans partial audio', async() => {
   const setup = downloaderSetup({ pending: true })
   const task = setup.downloadMusicToLocal(song(), selection())
   const rejection = assert.rejects(task, /cancelled/)
   await tick()
-  await setup.removeDownloadTask('kw:1', true)
+  await setup.removeDownloadTask('kw:1:320k', true)
   await rejection
   assert.deepEqual(setup.stopped, [0])
   assert.equal(setup.files.size, 0)
@@ -303,7 +407,7 @@ test('removing an active download stops even job zero and cleans partial audio',
 test('removing a waiting download cannot start it later', async() => {
   const setup = downloaderSetup()
   const task = setup.downloadMusicToLocal(song(), selection())
-  await setup.removeDownloadTask('kw:1')
+  await setup.removeDownloadTask('kw:1:320k')
   await assert.rejects(task, /cancelled/)
   assert.equal(setup.downloads.length, 0)
 })

@@ -72,12 +72,15 @@ const defaultSetting: LX.AppSetting = {
   'download.fileName': '歌名 - 歌手',
   'download.writeMetadata': true,
   'download.savePath': '',
+  'download.keepSandboxCopy': false,
   'download.quality': '320k',
   'download.isEmbedPic': false,
   'download.isEmbedLyric': false,
   'download.isEmbedLyricTranslation': false,
   'download.isEmbedLyricRoma': false,
   'download.isEmbedLyricAwlrc': false,
+
+  'onlineCache.limitMiB': 10240,
 
   'sync.enable': false,
 

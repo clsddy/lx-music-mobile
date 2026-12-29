@@ -7,8 +7,6 @@ import { buildMusicDownloadHeaders, resolveDownloadSelection, type DownloadSelec
 import settingState from '@/store/setting/state'
 import {
   downloadFile,
-  ensureMusicDownloadDirectory,
-  existsMusicDownloadTarget,
   removeMusicDownloadTarget,
   scanMusicDownloadFile,
   stopDownload,
@@ -19,6 +17,10 @@ import { sizeFormate } from '@/utils'
 import { confirmDialog, requestStoragePermission, toast } from '@/utils/tools'
 import { writeLyric, writePic, writeMetadata } from '@/utils/localMediaMetadata'
 import { buildLyrics } from '@/utils/lrcTools'
+import { getManualLibrary, getOnlineCache } from '@/core/mediaLibrary/runtime'
+import { getCanonicalIdentity, getCanonicalKeyFromIdentity } from '@/core/mediaLibrary/identity'
+import { isRejectedTextContentType } from '@/core/mediaLibrary/audioValidation'
+import type { DownloadStaging } from '@/core/mediaLibrary/types'
 
 const AUDIO_EXT_RXP = /\.([a-zA-Z0-9]{2,5})(?:\?|#|$)/
 
@@ -38,6 +40,7 @@ export interface DownloadTaskItem {
   total: number
   speed: string
   errorMessage: string
+  manualEntryId: string | null
 }
 
 interface DownloadTaskState extends DownloadTaskItem {
@@ -46,9 +49,11 @@ interface DownloadTaskState extends DownloadTaskItem {
 
 const downloadingTasks = new Map<string, Promise<string>>()
 const downloadTaskStates = new Map<string, DownloadTaskState>()
-const reservedPaths = new Set<string>()
 
-const getDownloadTaskKey = (musicInfo: LX.Music.MusicInfoOnline) => `${musicInfo.source}:${musicInfo.id}`
+const getDownloadTaskKey = (musicInfo: LX.Music.MusicInfoOnline, quality?: LX.Quality) => {
+  const base = `${musicInfo.source}:${musicInfo.id}`
+  return quality ? `${base}:${quality}` : base
+}
 const notifyDownloadListUpdate = () => {
   global.app_event.downloadListUpdate()
 }
@@ -67,6 +72,7 @@ const createTaskState = (musicInfo: LX.Music.MusicInfoOnline): DownloadTaskState
   total: 0,
   speed: '',
   errorMessage: '',
+  manualEntryId: null,
   jobId: null,
 })
 
@@ -81,8 +87,10 @@ export const getDownloadTasks = (): DownloadTaskItem[] => {
   return Array.from(downloadTaskStates.values()).map(({ jobId, ...item }) => ({ ...item }))
 }
 
-export const isMusicDownloading = (musicInfo: LX.Music.MusicInfoOnline) => {
-  return downloadingTasks.has(getDownloadTaskKey(musicInfo))
+export const isMusicDownloading = (musicInfo: LX.Music.MusicInfoOnline, quality?: LX.Quality) => {
+  if (quality) return downloadingTasks.has(getDownloadTaskKey(musicInfo, quality))
+  const prefix = `${getDownloadTaskKey(musicInfo)}:`
+  return [...downloadingTasks.keys()].some(key => key === getDownloadTaskKey(musicInfo) || key.startsWith(prefix))
 }
 
 export const removeDownloadTask = async(taskId: string, removeFile = false) => {
@@ -93,7 +101,11 @@ export const removeDownloadTask = async(taskId: string, removeFile = false) => {
     stopDownload(task.jobId)
   }
   if (removeFile && task.filePath) {
-    await removeMusicDownloadTarget(task.filePath).catch(() => {})
+    if (task.manualEntryId) {
+      await (await getManualLibrary()).removeEntry(task.manualEntryId).catch(() => {})
+    } else if (task.status === 'completed') {
+      await removeMusicDownloadTarget(task.filePath).catch(() => {})
+    }
   }
   notifyDownloadListUpdate()
 }
@@ -145,11 +157,16 @@ const writeDownloadLyric = async(filePath: string, musicInfo: LX.Music.MusicInfo
   if (lyric) await writeLyric(filePath, lyric)
 }
 
-const writeDownloadMetadata = async(filePath: string, musicInfo: LX.Music.MusicInfoOnline, settings: LX.AppSetting) => {
+const writeDownloadMetadata = async(
+  filePath: string,
+  musicInfo: LX.Music.MusicInfoOnline,
+  settings: LX.AppSetting,
+  taskId: string,
+) => {
   const warnings: string[] = []
   if (!settings['download.writeMetadata'] && !settings['download.isEmbedPic'] && !settings['download.isEmbedLyric']) return warnings
 
-  updateTaskState(getDownloadTaskKey(musicInfo), {
+  updateTaskState(taskId, {
     statusText: global.i18n.t('download_write_metadata'),
   })
 
@@ -197,45 +214,76 @@ const ensureAndroidStorageForPublicDownload = async() => {
   throw new Error(global.i18n.t('download_permission_blocked_message'))
 }
 
-const runDownloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, selection: DownloadSelection, settings: LX.AppSetting) => {
+const runDownloadMusicToLocal = async(
+  musicInfo: LX.Music.MusicInfoOnline,
+  selection: DownloadSelection,
+  settings: LX.AppSetting,
+  taskId: string,
+) => {
   await ensureAndroidStorageForPublicDownload()
-
-  const taskId = getDownloadTaskKey(musicInfo)
   const assertActive = () => {
     if (!downloadTaskStates.has(taskId)) throw new Error(global.i18n.t('download_cancelled'))
   }
   assertActive()
   if (selection.musicId !== musicInfo.id || selection.source !== musicInfo.source) throw new Error(global.i18n.t('download_failed'))
   if (!global.lx.qualityList[musicInfo.source]?.includes(selection.quality)) throw new Error(global.i18n.t('download_quality_unsupported'))
-  const downloadDir = await ensureMusicDownloadDirectory(settings['download.savePath'])
-  const { quality, url, ext } = Date.now() - selection.resolvedAt > 60_000
+  const { quality, url, ext: resolvedExt } = Date.now() - selection.resolvedAt > 60_000
     ? await resolveDownloadSelection(musicInfo, selection.quality)
     : selection
   assertActive()
   const baseName = createDownloadFileName(settings['download.fileName'], musicInfo, quality)
-  let index = 0
-  let savePath = ''
-  while (true) {
-    const suffix = index === 0 ? '' : ` (${index})`
-    savePath = `${downloadDir}/${baseName}${suffix}.${ext}`.replace(/\/+/g, '/')
-    if (!reservedPaths.has(savePath)) {
-      reservedPaths.add(savePath)
-      try {
-        if (!(await existsMusicDownloadTarget(savePath))) break
-      } catch (err) {
-        reservedPaths.delete(savePath)
-        throw err
-      }
-      reservedPaths.delete(savePath)
-    }
-    index++
+  const identity = getCanonicalIdentity(musicInfo, quality)
+  const identityKey = getCanonicalKeyFromIdentity(identity)
+  const manual = await getManualLibrary()
+  const onlineCache = await getOnlineCache()
+  const metadata = {
+    name: musicInfo.name,
+    singer: musicInfo.singer,
+    albumName: musicInfo.meta.albumName,
   }
 
+  const existing = await manual.resolveByIdentity(identity)
+  if (existing) {
+    existing.release()
+    const path = await manual.getEntryPath(existing.manualEntryId!) ?? ''
+    const existingEntry = existing.manualEntryId ? manual.getEntryById(existing.manualEntryId) : null
+    const existingSize = existingEntry?.size ?? 0
+    updateTaskState(taskId, {
+      filePath: path || existing.filePath,
+      fileName: (path || existing.filePath).split(/\/|\\/).at(-1) ?? '',
+      quality,
+      ext: existingEntry?.ext ?? resolvedExt,
+      status: 'completed',
+      statusText: global.i18n.t('download_success', { path: path || existing.filePath }),
+      progress: 1,
+      downloaded: existingSize,
+      total: existingSize,
+      speed: '',
+      errorMessage: '',
+      manualEntryId: existing.manualEntryId ?? null,
+      jobId: null,
+    })
+    toast(global.i18n.t('download_success', { path: path || existing.filePath }))
+    return path || existing.filePath
+  }
+
+  let cacheLease: Awaited<ReturnType<typeof onlineCache.acquire>> = null
+  let promotedCacheKey: string | null = null
+  let staging: DownloadStaging | null = null
+
   try {
+    cacheLease = await onlineCache.acquire(identity).catch(() => null)
+    const ext = cacheLease?.ext ?? resolvedExt
+    if (cacheLease) promotedCacheKey = cacheLease.key
+    staging = await manual.createStagingDownload({
+      baseName,
+      extension: ext,
+      identityKey,
+    })
     assertActive()
     updateTaskState(taskId, {
-      filePath: savePath,
-      fileName: savePath.split(/\/|\\/).at(-1) ?? '',
+      filePath: staging.audioPath,
+      fileName: staging.audioFileName,
       quality,
       ext,
       status: 'waiting',
@@ -245,82 +293,126 @@ const runDownloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, selec
     let lastProgressTime = Date.now()
     let lastWritten = 0
     let invalidResponse = false
+    let downloadedBytes = 0
+    let finalSize = 0
 
-    const job = downloadFile(url, savePath, {
-      // iOS 模拟器不支持后台 NSURLSession；App 也未实现后台会话回调，先使用前台下载会话
-      background: Platform.OS !== 'ios',
-      headers: buildMusicDownloadHeaders(musicInfo),
-      progressInterval: 500,
-      begin: ({ jobId, contentLength, headers }) => {
-        const contentType = Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? ''
-        if (/^(?:text\/|application\/(?:json|xml))/i.test(String(contentType))) {
-          stopDownload(jobId)
-          invalidResponse = true
-        }
-        updateTaskState(taskId, {
-          jobId,
-          status: 'run',
-          total: contentLength,
-          statusText: global.i18n.t('download_start', { name: musicInfo.name }),
-        })
-      },
-      progress: ({ bytesWritten, contentLength }) => {
-        const now = Date.now()
-        const timeDiff = Math.max(now - lastProgressTime, 1)
-        const byteDiff = Math.max(bytesWritten - lastWritten, 0)
-        lastProgressTime = now
-        lastWritten = bytesWritten
-        const speed = byteDiff > 0 ? `${sizeFormate(byteDiff * 1000 / timeDiff)}/s` : ''
-        updateTaskState(taskId, {
-          status: 'run',
-          downloaded: bytesWritten,
-          total: contentLength,
-          progress: contentLength > 0 ? bytesWritten / contentLength : 0,
-          speed,
-          statusText: speed ? `下载中 ${speed}` : '下载中',
-        })
-      },
-    })
-    updateTaskState(taskId, { jobId: job.jobId })
-    const result = await job.promise
-    assertActive()
-    if (invalidResponse || result.bytesWritten === 0) throw new Error(global.i18n.t('download_failed'))
-    if (result.statusCode < 200 || result.statusCode >= 300) {
-      throw new Error(`download failed: ${result.statusCode}`)
+    if (cacheLease) {
+      finalSize = cacheLease.size
+      await manual.copyCachedAudioIntoStaging(staging, cacheLease.filePath)
+      cacheLease.release()
+      cacheLease = null
+      downloadedBytes = finalSize
+      lastWritten = finalSize
+      updateTaskState(taskId, {
+        status: 'run',
+        downloaded: finalSize,
+        total: finalSize,
+        progress: 1,
+        statusText: global.i18n.t('download_write_metadata'),
+      })
+    } else {
+      let expectedContentLength = 0
+      const job = downloadFile(url, staging.partPath, {
+        // iOS 模拟器不支持后台 NSURLSession；App 也未实现后台会话回调，先使用前台下载会话
+        background: Platform.OS !== 'ios',
+        headers: buildMusicDownloadHeaders(musicInfo),
+        progressInterval: 500,
+        begin: ({ jobId, contentLength, headers }) => {
+          expectedContentLength = contentLength > 0 ? contentLength : 0
+          const contentType = Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? ''
+          if (isRejectedTextContentType(String(contentType))) {
+            stopDownload(jobId)
+            invalidResponse = true
+          }
+          updateTaskState(taskId, {
+            jobId,
+            status: 'run',
+            total: contentLength,
+            statusText: global.i18n.t('download_start', { name: musicInfo.name }),
+          })
+        },
+        progress: ({ bytesWritten, contentLength }) => {
+          const now = Date.now()
+          const timeDiff = Math.max(now - lastProgressTime, 1)
+          const byteDiff = Math.max(bytesWritten - lastWritten, 0)
+          lastProgressTime = now
+          lastWritten = bytesWritten
+          const speed = byteDiff > 0 ? `${sizeFormate(byteDiff * 1000 / timeDiff)}/s` : ''
+          updateTaskState(taskId, {
+            status: 'run',
+            downloaded: bytesWritten,
+            total: contentLength,
+            progress: contentLength > 0 ? bytesWritten / contentLength : 0,
+            speed,
+            statusText: speed ? `下载中 ${speed}` : '下载中',
+          })
+        },
+      })
+      updateTaskState(taskId, { jobId: job.jobId })
+      const result = await job.promise
+      assertActive()
+      if (invalidResponse || result.bytesWritten <= 0) throw new Error(global.i18n.t('download_failed'))
+      if (result.statusCode < 200 || result.statusCode >= 300) {
+        throw new Error(`download failed: ${result.statusCode}`)
+      }
+      if (expectedContentLength > 0 && result.bytesWritten !== expectedContentLength) {
+        throw new Error(global.i18n.t('download_incomplete'))
+      }
+      downloadedBytes = result.bytesWritten
+      finalSize = result.bytesWritten
+      await manual.finalizeStagedAudio(staging)
     }
 
-    const warnings = await writeDownloadMetadata(savePath, musicInfo, settings)
     assertActive()
+    await manual.writeStagingIdentity(staging, identity, metadata, quality)
+    assertActive()
+    const warnings = await writeDownloadMetadata(staging.audioPath, musicInfo, settings, taskId)
+    assertActive()
+    const entry = await manual.publishStaging(staging, identity, metadata)
+    if (!downloadTaskStates.has(taskId)) {
+      await manual.removeEntry(entry.id).catch(() => {})
+      throw new Error(global.i18n.t('download_cancelled'))
+    }
+    if (promotedCacheKey) await onlineCache.remove(promotedCacheKey).catch(() => false)
+    const finalPath = await manual.getEntryPath(entry.id) ?? staging.audioFileName
 
     if (Platform.OS === 'android') {
-      await scanMusicDownloadFile(savePath)
+      await scanMusicDownloadFile(finalPath)
     }
     assertActive()
 
-    const message = [global.i18n.t('download_success', { path: savePath }), ...warnings].join('\n')
+    const pendingPublish = entry.status === 'fallback-pending-publish'
+      ? global.i18n.t('download_pending_publish')
+      : ''
+    const message = [
+      global.i18n.t('download_success', { path: finalPath }),
+      pendingPublish,
+      ...warnings,
+    ].filter(Boolean).join('\n')
     updateTaskState(taskId, {
+      filePath: finalPath,
+      fileName: staging.audioFileName,
       status: 'completed',
       statusText: message,
       progress: 1,
-      downloaded: result.bytesWritten ?? downloadTaskStates.get(taskId)?.downloaded ?? 0,
-      total: result.bytesWritten ?? downloadTaskStates.get(taskId)?.total ?? 0,
+      downloaded: finalSize || downloadedBytes,
+      total: finalSize || downloadedBytes,
       speed: '',
-      errorMessage: warnings.join('\n'),
+      errorMessage: [pendingPublish, ...warnings].filter(Boolean).join('\n'),
+      manualEntryId: entry.id,
       jobId: null,
     })
 
     toast(message, warnings.length ? 'long' : 'short')
-    return savePath
-  } catch (err) {
-    await removeMusicDownloadTarget(savePath).catch(() => {})
-    throw err
+    return finalPath
   } finally {
-    reservedPaths.delete(savePath)
+    cacheLease?.release()
+    if (staging) await manual.releaseStaging(staging).catch(() => {})
   }
 }
 
 export const downloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, selection: DownloadSelection) => {
-  const taskKey = getDownloadTaskKey(musicInfo)
+  const taskKey = getDownloadTaskKey(musicInfo, selection.quality)
   const downloadingTask = downloadingTasks.get(taskKey)
   if (downloadingTask) return downloadingTask
 
@@ -328,7 +420,7 @@ export const downloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, s
   notifyDownloadListUpdate()
   toast(global.i18n.t('download_start', { name: musicInfo.name }))
 
-  const task = runDownloadMusicToLocal(musicInfo, selection, { ...settingState.setting })
+  const task = runDownloadMusicToLocal(musicInfo, selection, { ...settingState.setting }, taskKey)
     .catch((err: any) => {
       updateTaskState(taskKey, {
         status: 'error',

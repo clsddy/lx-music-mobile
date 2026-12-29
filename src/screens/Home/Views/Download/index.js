@@ -2,14 +2,16 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { FlatList, TouchableOpacity, View } from 'react-native'
 import Text from '@/components/common/Text'
 import { confirmDialog, createStyle, toast } from '@/utils/tools'
-import { readMusicDownloadDirectory, removeMusicDownloadTarget } from '@/utils/fs'
 import { useTheme } from '@/store/theme/hook'
 import { Icon } from '@/components/common/Icon'
 import { useNavActiveId } from '@/store/common/hook'
 import { BorderWidths } from '@/theme'
 import { sizeFormate } from '@/utils'
 import { getDownloadTasks, removeDownloadTask } from '@/core/music/downloader'
-import { handleFileMusicAction } from '@/core/init/deeplink/fileAction'
+import { getManualLibrary, onMediaLibraryEvent } from '@/core/mediaLibrary'
+import { addTempPlayList } from '@/core/player/tempPlayList'
+import { playNext } from '@/core/player/player'
+import { LIST_IDS } from '@/config/constant'
 
 const ProgressBar = memo(({ progress }) => {
   const theme = useTheme()
@@ -43,7 +45,8 @@ const DownloadRow = memo(({ item, onPlay, onRemoveRecord, onRemoveFile }) => {
   }, [item.downloaded, item.size, item.total])
   const isRunning = item.status === 'run' || item.status === 'waiting'
   const isCompleted = item.status === 'completed'
-  const subtitle = [item.quality, item.statusText || item.status, sizeText].filter(Boolean).join(' · ')
+  const location = item.locationKey ? global.i18n.t(item.locationKey) : ''
+  const subtitle = [item.quality, location, item.statusText || item.status, sizeText].filter(Boolean).join(' · ')
 
   return (
     <View style={[
@@ -61,7 +64,7 @@ const DownloadRow = memo(({ item, onPlay, onRemoveRecord, onRemoveFile }) => {
       </View>
       <View style={styles.rowActions}>
         {isCompleted ? <IconAction name="play-outline" onPress={() => { onPlay(item).catch(() => {}) }} /> : null}
-        {item.path
+        {item.removable
           ? <IconAction
               name="remove"
               danger
@@ -79,19 +82,20 @@ export default () => {
   const theme = useTheme()
   const navActiveId = useNavActiveId()
   const [isLoading, setLoading] = useState(false)
-  const [files, setFiles] = useState([])
+  const [entries, setEntries] = useState([])
   const [tasks, setTasks] = useState([])
 
   const refresh = useCallback(async(showLoading = false) => {
     if (showLoading) setLoading(true)
     try {
       const taskList = getDownloadTasks()
-      const fileList = await readMusicDownloadDirectory()
+      const library = await getManualLibrary()
+      const entryList = library.getEntries()
       setTasks(taskList)
-      setFiles(fileList.filter(item => item.isFile))
+      setEntries(entryList)
     } catch {
       setTasks(getDownloadTasks())
-      setFiles([])
+      setEntries([])
     } finally {
       if (showLoading) setLoading(false)
     }
@@ -110,15 +114,28 @@ export default () => {
       }
     }
     global.app_event.on('downloadListUpdate', handleDownloadListUpdate)
+    const removeLibraryListener = onMediaLibraryEvent((event) => {
+      if (event.type === 'library-changed' && navActiveId == 'nav_download') {
+        refresh(false).catch(() => {})
+      }
+    })
     return () => {
       global.app_event.off('downloadListUpdate', handleDownloadListUpdate)
+      removeLibraryListener()
     }
   }, [navActiveId, refresh])
 
   const mergedList = useMemo(() => {
+    const entryById = new Map(entries.map(entry => [entry.id, entry]))
+    const getLocationKey = (entry) => {
+      if (!entry) return ''
+      if (entry.layer === 'sandbox' && entry.status === 'fallback-pending-publish') return 'download_location_fallback'
+      return entry.layer === 'external' ? 'download_location_external' : 'download_location_sandbox'
+    }
     const taskItems = tasks.map(task => ({
       key: `task:${task.id}`,
       taskId: task.id,
+      manualEntryId: task.manualEntryId,
       name: task.musicInfo.name,
       path: task.filePath,
       status: task.status,
@@ -128,25 +145,30 @@ export default () => {
       total: task.total,
       quality: task.quality,
       size: task.total || null,
+      locationKey: getLocationKey(task.manualEntryId ? entryById.get(task.manualEntryId) : null),
+      removable: !!task.filePath,
     }))
-    const taskPaths = new Set(taskItems.map(item => item.path).filter(Boolean))
-    const fileItems = files
-      .filter(item => !taskPaths.has(item.path))
-      .map(item => ({
-        key: `file:${item.path}`,
+    const taskEntryIds = new Set(taskItems.map(item => item.manualEntryId).filter(Boolean))
+    const fileItems = entries
+      .filter(entry => !taskEntryIds.has(entry.id))
+      .map(entry => ({
+        key: `file:${entry.id}`,
         taskId: null,
-        name: item.name,
-        path: item.path,
+        manualEntryId: entry.id,
+        name: entry.name,
+        path: entry.relativePath,
         status: 'completed',
-        statusText: '已下载',
+        statusText: '',
         progress: 1,
-        downloaded: item.size,
-        total: item.size,
-        quality: '',
-        size: item.size,
+        downloaded: entry.size,
+        total: entry.size,
+        quality: entry.actualQuality || '',
+        size: entry.size,
+        locationKey: getLocationKey(entry),
+        removable: true,
       }))
     return [...taskItems, ...fileItems]
-  }, [files, tasks])
+  }, [entries, tasks])
 
   const handleRefreshPress = () => {
     refresh(false)
@@ -157,8 +179,30 @@ export default () => {
   }
 
   const handlePlay = async(item) => {
-    if (!item.path) return
-    await handleFileMusicAction({ path: item.path, name: item.name })
+    if (!item.manualEntryId) return
+    const manual = await getManualLibrary()
+    const entry = manual.getEntryById(item.manualEntryId)
+    const path = await manual.getEntryPath(item.manualEntryId)
+    if (!entry || !path) {
+      toast(t('setting_download_external_unavailable'), 'long')
+      return
+    }
+    const musicInfo = {
+      id: path,
+      name: entry.name,
+      singer: entry.singer,
+      source: 'local',
+      interval: null,
+      meta: {
+        albumName: entry.albumName,
+        filePath: path,
+        songId: path,
+        picUrl: '',
+        ext: entry.ext,
+      },
+    }
+    addTempPlayList([{ listId: LIST_IDS.PLAY_LATER, musicInfo, isTop: true }])
+    playNext().catch(() => {})
   }
 
   const handleRemoveRecord = async(item) => {
@@ -176,16 +220,21 @@ export default () => {
   }
 
   const handleRemoveFile = async(item) => {
-    if (!item.path) return
+    if (!item.removable) return
     if (!await confirmDialog({
       title: '删除下载文件',
       message: `确定删除 ${item.name} 吗？`,
     })) return
     if (item.taskId) {
       await removeDownloadTask(item.taskId, true)
-    } else {
-      await removeMusicDownloadTarget(item.path)
-      global.app_event.downloadListUpdate()
+    } else if (item.manualEntryId) {
+      try {
+        const manual = await getManualLibrary()
+        await manual.removeEntry(item.manualEntryId)
+      } catch (err) {
+        toast(err?.message || t('download_failed'), 'long')
+        return
+      }
     }
     await refresh(false)
   }
