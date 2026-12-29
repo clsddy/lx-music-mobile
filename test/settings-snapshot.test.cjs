@@ -192,10 +192,10 @@ const createApplyHarness = (failureStage = null, options = {}) => {
         themes: [{ id: 'green' }, { id: 'blue' }],
         userThemes: [],
       }),
-      getTheme: async() => {
+      getThemeForSetting: async setting => {
         getThemeCalls++
         if (failureStage === 'getTheme' && getThemeCalls === 2) throw new Error('getTheme failed')
-        return { id: settingState.setting['theme.id'] }
+        return { id: setting['theme.id'] }
       },
     },
     '@/lang/i18n': {
@@ -246,6 +246,12 @@ const createApplyHarness = (failureStage = null, options = {}) => {
     updates,
     saveDataStarted,
     releaseSaveData: () => { releaseSaveData?.() },
+    userUpdateSetting(partial) {
+      settingState.setting = { ...settingState.setting, ...partial }
+    },
+    userSetFontSize(size) {
+      commonState.fontSize = size
+    },
     get readyCalls() { return readyCalls },
     get fresh() { return fresh },
   }
@@ -481,7 +487,7 @@ test('first external access restores settings after sources and writes a normali
         themes: [{ id: 'green' }, { id: 'restored-theme' }],
         userThemes: [],
       }),
-      getTheme: async() => ({ id: 'restored-theme' }),
+      getThemeForSetting: async setting => ({ id: setting['theme.id'] }),
     },
     '@/lang/i18n': { setLanguage: lang => { languages.push(lang) } },
     '@/utils/data': {
@@ -505,7 +511,7 @@ test('first external access restores settings after sources and writes a normali
   assert.equal(settingState.setting['common.langId'], 'zh_cn')
   assert.deepEqual(savedFont, [1.2])
   assert.deepEqual(languages, ['zh_cn'])
-  assert.deepEqual(themes, ['restored-theme'])
+  assert.deepEqual(themes, ['green'])
   assert.equal(globalLx.fontSize, 1.2)
   const saved = saver.find(([key]) => key === '@setting_v1')
   assert.equal(saved[1]['player.volume'], 0.6)
@@ -544,7 +550,7 @@ test('corrupt external snapshot is ignored without blocking profile readiness an
     '@/store/theme/action': { __esModule: true, default: { setTheme() {} } },
     '@/theme/themes': {
       getAllThemes: async() => ({ themes: [{ id: 'green' }], userThemes: [] }),
-      getTheme: async() => ({ id: 'green' }),
+      getThemeForSetting: async() => ({ id: 'green' }),
     },
     '@/lang/i18n': { setLanguage() {} },
     '@/utils/data': { getUserApiList: async() => [], saveFontSize: async() => {} },
@@ -591,7 +597,7 @@ test('oversized external snapshot is rejected from stat before reading its conte
     '@/store/theme/action': { __esModule: true, default: { setTheme() {} } },
     '@/theme/themes': {
       getAllThemes: async() => ({ themes: [{ id: 'green' }], userThemes: [] }),
-      getTheme: async() => ({ id: 'green' }),
+      getThemeForSetting: async() => ({ id: 'green' }),
     },
     '@/lang/i18n': { setLanguage() {} },
     '@/utils/data': { getUserApiList: async() => [], saveFontSize: async() => {} },
@@ -634,10 +640,26 @@ test('settings snapshot application rolls back settings, storage, font, language
     assert.equal(harness.commonState.fontSize, 0.9, stage)
     assert.equal(harness.globalLx.fontSize, 0.9, stage)
     assert.equal(harness.i18n.locale, 'zh_cn', stage)
-    assert.equal(harness.saves.at(-1).value['player.volume'], 0.4, stage)
-    assert.equal(harness.savedFonts.at(-1), 0.9, stage)
-    assert.equal(harness.themes.at(-1), 'green', stage)
-    assert.ok(harness.updates.length >= 2, stage)
+    if (stage === 'getTheme') {
+      assert.equal(harness.saves.length, 0, stage)
+      assert.equal(harness.savedFonts.length, 0, stage)
+      assert.equal(harness.themes.length, 0, stage)
+      assert.equal(harness.updates.length, 0, stage)
+    } else if (stage === 'saveData') {
+      assert.equal(harness.savedFonts.length, 0, stage)
+      assert.equal(harness.themes.length, 0, stage)
+      assert.equal(harness.updates.length, 0, stage)
+    } else if (stage === 'saveFontSize') {
+      assert.equal(harness.saves.at(-1).value['player.volume'], 0.4, stage)
+      assert.equal(harness.savedFonts.at(-1), 0.9, stage)
+      assert.equal(harness.themes.length, 0, stage)
+      assert.equal(harness.updates.length, 0, stage)
+    } else {
+      assert.equal(harness.saves.at(-1).value['player.volume'], 0.4, stage)
+      assert.equal(harness.savedFonts.at(-1), 0.9, stage)
+      assert.equal(harness.themes.at(-1), 'green', stage)
+      assert.ok(harness.updates.length >= 2, stage)
+    }
   }
 })
 
@@ -683,8 +705,8 @@ test('overlapping settings imports serialize and a failed earlier import cannot 
   await harness.saveDataStarted
   const second = applySettingsSnapshot(snapshotB)
   await new Promise(resolve => setTimeout(resolve, 10))
-  assert.equal(harness.settingState.setting['player.volume'], 0.8)
-  assert.equal(harness.updates.length, 1)
+  assert.equal(harness.settingState.setting['player.volume'], 0.4)
+  assert.equal(harness.updates.length, 0)
   harness.releaseSaveData()
   const results = await Promise.allSettled([first, second])
   assert.equal(results[0].status, 'rejected')
@@ -727,6 +749,44 @@ test('snapshot flush waits for an in-flight import and never persists rolled-bac
   assert.equal(written.preferences['theme.id'], 'green')
   assert.equal(written.preferences['common.langId'], 'zh_cn')
   assert.equal(written.fontSize, 0.9)
+})
+
+test('failed deferred import preserves settings changed by the user and flush persists those changes', async() => {
+  const files = new Map()
+  const access = makeAccess(files)
+  const harness = createApplyHarness('saveFontSize', {
+    deferFirstSave: true,
+    initialFresh: false,
+    backend: { beginAccess: async() => access },
+  })
+  const {
+    applySettingsSnapshot,
+    flushSettingsSnapshotWrite,
+    scheduleSettingsSnapshotWrite,
+  } = harness.loader.load('src/core/settingsSync.ts')
+  const { parseSettingsSnapshot, SETTINGS_SNAPSHOT_PATH } = harness.loader.load('src/core/settingsSnapshot.ts')
+
+  scheduleSettingsSnapshotWrite()
+  const importing = applySettingsSnapshot(harness.snapshot)
+  await harness.saveDataStarted
+  assert.equal(harness.settingState.setting['player.volume'], 0.4)
+  harness.userUpdateSetting({
+    'player.volume': 0.55,
+    'list.isShowAlbumName': true,
+  })
+  harness.userSetFontSize(1)
+  const flushing = flushSettingsSnapshotWrite()
+  harness.releaseSaveData()
+  await assert.rejects(importing, /saveFontSize failed/)
+  await flushing
+
+  assert.equal(harness.settingState.setting['player.volume'], 0.55)
+  assert.equal(harness.settingState.setting['list.isShowAlbumName'], true)
+  assert.equal(harness.commonState.fontSize, 1)
+  const written = parseSettingsSnapshot(Buffer.from(files.get(SETTINGS_SNAPSHOT_PATH)).toString('utf8'))
+  assert.equal(written.preferences['player.volume'], 0.55)
+  assert.equal(written.preferences['list.isShowAlbumName'], true)
+  assert.equal(written.fontSize, 1)
 })
 
 test('settings snapshot apply drops theme identifiers that are not installed on this device', async() => {
@@ -815,7 +875,7 @@ test('settings changes are debounced and flushed to the external backend atomica
     '@/store/theme/action': { __esModule: true, default: { setTheme() {} } },
     '@/theme/themes': {
       getAllThemes: async() => ({ themes: [{ id: 'green' }], userThemes: [] }),
-      getTheme: async() => ({ id: 'green' }),
+      getThemeForSetting: async() => ({ id: 'green' }),
     },
     '@/lang/i18n': { setLanguage() {} },
     '@/utils/data': { getUserApiList: async() => [], saveFontSize: async() => {} },

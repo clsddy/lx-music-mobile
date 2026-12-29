@@ -6,7 +6,7 @@ import settingState from '@/store/setting/state'
 import commonState from '@/store/common/state'
 import commonActions from '@/store/common/action'
 import themeActions from '@/store/theme/action'
-import { getAllThemes, getTheme } from '@/theme/themes'
+import { getAllThemes, getThemeForSetting } from '@/theme/themes'
 import { setLanguage as applyLanguage } from '@/lang/i18n'
 import { getUserApiList, saveFontSize } from '@/utils/data'
 import { createDocumentFolderBackend } from '@/utils/nativeModules/documentFolder'
@@ -102,6 +102,71 @@ const filterKnownThemePreferences = async(preferences: Partial<LX.AppSetting>) =
   return filtered
 }
 
+const settingsEqual = (left: LX.AppSetting, right: LX.AppSetting) => {
+  const leftRecord = left as unknown as Record<string, unknown>
+  const rightRecord = right as unknown as Record<string, unknown>
+  const keys = new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)])
+  for (const key of keys) {
+    if (leftRecord[key] !== rightRecord[key]) return false
+  }
+  return true
+}
+
+const repairPersistedSettings = async() => {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const settings = { ...settingState.setting }
+    const fontSize = commonState.fontSize
+    let saved = true
+    try {
+      await saveData(storageDataPrefix.setting, settings)
+    } catch {
+      saved = false
+    }
+    try {
+      await saveFontSize(fontSize)
+    } catch {
+      saved = false
+    }
+    if (saved && settingsEqual(settingState.setting, settings) && commonState.fontSize === fontSize) return
+  }
+}
+
+type ResolvedTheme = Awaited<ReturnType<typeof getThemeForSetting>>
+
+const stageSettingsSnapshot = async(
+  preferences: Partial<LX.AppSetting>,
+  fontSize: number,
+): Promise<{
+  baseSettings: LX.AppSetting
+  baseFontSize: number
+  previousTheme: ResolvedTheme
+  nextTheme: ResolvedTheme
+}> => {
+  let wroteCandidate = false
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const baseSettings = { ...settingState.setting }
+      const baseFontSize = commonState.fontSize
+      const candidateSettings = { ...baseSettings, ...preferences }
+      const [previousTheme, nextTheme] = await Promise.all([
+        getThemeForSetting(baseSettings),
+        getThemeForSetting(candidateSettings),
+      ])
+      await saveData(storageDataPrefix.setting, candidateSettings)
+      wroteCandidate = true
+      await saveFontSize(fontSize)
+      if (settingsEqual(settingState.setting, baseSettings) && commonState.fontSize === baseFontSize) {
+        return { baseSettings, baseFontSize, previousTheme, nextTheme }
+      }
+    }
+  } catch (error) {
+    if (wroteCandidate) await repairPersistedSettings().catch(() => {})
+    throw error
+  }
+  if (wroteCandidate) await repairPersistedSettings().catch(() => {})
+  throw new Error('Settings changed during snapshot restore')
+}
+
 const applySettingsSnapshotRaw = async(snapshot: ParsedSettingsSnapshot) => {
   let preferences: Partial<LX.AppSetting> = { ...snapshot.preferences }
   let activeSourceId: string | null = null
@@ -114,44 +179,37 @@ const applySettingsSnapshotRaw = async(snapshot: ParsedSettingsSnapshot) => {
   }
 
   preferences = await filterKnownThemePreferences(preferences)
-  const previousSettings = { ...settingState.setting }
-  const previousFontSize = commonState.fontSize
+  const staged = await stageSettingsSnapshot(preferences, snapshot.fontSize)
+
   const previousGlobalFontSize = global.lx.fontSize
   const previousLanguage = global.i18n?.locale ?? null
-  const previousTheme = await getTheme()
-
-  const attempt = async(task: () => unknown) => {
+  const attemptSync = (task: () => unknown) => {
     try {
-      await task()
+      task()
     } catch {}
   }
 
   try {
     settingActions.updateSetting(preferences)
-    await saveData(storageDataPrefix.setting, settingState.setting)
-    await saveFontSize(snapshot.fontSize)
-    const theme = await getTheme()
-
     global.lx.fontSize = snapshot.fontSize
     commonActions.setFontSize(snapshot.fontSize)
     const lang = settingState.setting['common.langId']
     if (lang && global.i18n != null && global.i18n.availableLocales.includes(lang)) {
       applyLanguage(lang)
     }
-    themeActions.setTheme(theme)
+    themeActions.setTheme(staged.nextTheme)
     return activeSourceId
   } catch (error) {
-    await attempt(() => { settingActions.updateSetting(previousSettings) })
-    await attempt(async() => { await saveData(storageDataPrefix.setting, settingState.setting) })
-    await attempt(async() => { await saveFontSize(previousFontSize) })
-    await attempt(() => {
+    attemptSync(() => { settingActions.updateSetting(staged.baseSettings) })
+    attemptSync(() => {
       global.lx.fontSize = previousGlobalFontSize
-      commonActions.setFontSize(previousFontSize)
+      commonActions.setFontSize(staged.baseFontSize)
     })
     if (previousLanguage && global.i18n != null && global.i18n.availableLocales.includes(previousLanguage)) {
-      await attempt(() => { applyLanguage(previousLanguage) })
+      attemptSync(() => { applyLanguage(previousLanguage) })
     }
-    await attempt(() => { themeActions.setTheme(previousTheme) })
+    attemptSync(() => { themeActions.setTheme(staged.previousTheme) })
+    await repairPersistedSettings().catch(() => {})
     throw error
   }
 }
