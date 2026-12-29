@@ -24,6 +24,38 @@ const loadTs = relativePath => {
   return exports
 }
 
+const createModuleLoader = overrides => {
+  const cache = new Map()
+  const loadFile = filePath => {
+    const candidates = [filePath, `${filePath}.ts`, path.join(filePath, 'index.ts'), path.join(filePath, 'index.js')]
+    const filename = candidates.find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile())
+    assert.ok(filename, `Cannot resolve ${filePath}`)
+    if (cache.has(filename)) return cache.get(filename)
+    const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true,
+      },
+    }).outputText
+    const exports = {}
+    cache.set(filename, exports)
+    const localRequire = request => {
+      if (Object.prototype.hasOwnProperty.call(overrides, request)) return overrides[request]
+      if (request.startsWith('@/')) return loadFile(path.join(root, 'src', request.slice(2)))
+      if (request.startsWith('.')) return loadFile(path.resolve(path.dirname(filename), request))
+      throw new Error(`Unexpected import: ${request}`)
+    }
+    vm.runInNewContext(code, {
+      exports,
+      module: { exports },
+      require: localRequire,
+    }, { filename })
+    return exports
+  }
+  return { load: relativePath => loadFile(path.join(root, relativePath)) }
+}
+
 test('primary home navigation groups all existing destinations into four tabs', () => {
   const navigation = loadTs('src/screens/Home/navigation.ts')
   assert.deepEqual(
@@ -99,7 +131,7 @@ test('home shell and settings use the layered navigation instead of the legacy d
   assert.match(verticalSettings, /SETTING_GROUPS\.map/)
   assert.match(verticalSettings, /testID=\{`setting-category-\$\{id\}`\}/)
   assert.match(verticalSettings, /testID="setting-detail-back"/)
-  assert.match(verticalSettings, /handleSettingDetailBack\(activeId, commonState\.navActiveId, handleBack\)/)
+  assert.match(verticalSettings, /useSettingDetailBackHandler\(activeId, handleBack\)/)
   assert.doesNotMatch(verticalSettings, /<FlatList/)
 })
 
@@ -111,4 +143,46 @@ test('hidden settings detail never consumes Android back while another primary t
   assert.equal(backCalls, 0)
   assert.equal(handleSettingDetailBack('advanced', 'nav_setting', () => { backCalls++ }), true)
   assert.equal(backCalls, 1)
+})
+
+test('settings detail back hook keeps its BackHandler listener synchronized with primary navigation', () => {
+  let registeredHandler
+  let removedHandler
+  let cleanup
+  const commonState = { navActiveId: 'nav_download' }
+  const loader = createModuleLoader({
+    react: {
+      useCallback: callback => callback,
+      useEffect: effect => {
+        cleanup = effect()
+      },
+    },
+    'react-native': {
+      BackHandler: {
+        addEventListener(event, handler) {
+          assert.equal(event, 'hardwareBackPress')
+          registeredHandler = handler
+        },
+        removeEventListener(event, handler) {
+          assert.equal(event, 'hardwareBackPress')
+          removedHandler = handler
+        },
+      },
+    },
+    '@/store/common/state': commonState,
+  })
+  const { useSettingDetailBackHandler } = loader.load(
+    'src/screens/Home/Views/Setting/Vertical/useSettingDetailBackHandler.ts',
+  )
+  let backCalls = 0
+  useSettingDetailBackHandler('advanced', () => { backCalls++ })
+  assert.equal(typeof registeredHandler, 'function')
+  assert.equal(registeredHandler(), false)
+  assert.equal(backCalls, 0)
+
+  commonState.navActiveId = 'nav_setting'
+  assert.equal(registeredHandler(), true)
+  assert.equal(backCalls, 1)
+  cleanup()
+  assert.equal(removedHandler, registeredHandler)
 })
