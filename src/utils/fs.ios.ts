@@ -196,12 +196,14 @@ export const readMusicDownloadDirectory = async(): Promise<MusicDownloadDirItem[
   const dir = getMusicDownloadDirectoryPath()
   if (!(await RNFS.exists(dir))) return []
   const list = await RNFS.readDir(dir)
-  return list.map(item => ({
-    name: item.name,
-    path: item.path,
-    isFile: item.isFile(),
-    size: typeof item.size === 'number' ? item.size : Number(item.size) || 0,
-  }))
+  return list
+    .filter(item => item.isFile() && Object.prototype.hasOwnProperty.call(audioMimeTypeMap, extnameRaw(item.name).toLowerCase()))
+    .map(item => ({
+      name: item.name,
+      path: item.path,
+      isFile: true,
+      size: typeof item.size === 'number' ? item.size : Number(item.size) || 0,
+    }))
 }
 
 // 媒体库扫描是 Android 概念，iOS 不需要
