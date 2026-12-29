@@ -61,6 +61,7 @@ test('settings directory groups every category exactly once and every locale has
     for (const key of [
       'nav_discover',
       'nav_library',
+      'discover_songlist',
       'download_status_completed',
       ...SETTING_GROUPS.map(group => group.titleKey),
     ]) {

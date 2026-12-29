@@ -39,6 +39,7 @@
   "deep_link__handle_error_tip": "调用失败：{message}",
   "deep_link_file_js_confirm_tip": "确认要导入自定义源文件「{name}」吗？",
   "deep_link_file_lxmc_confirm_tip": "确认要导入列表文件「{name}」吗？",
+  "discover_songlist": "歌单广场",
   "delete": "移除",
   "dialog_cancel": "我不",
   "dialog_confirm": "好的",
