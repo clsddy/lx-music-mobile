@@ -35,15 +35,22 @@ test('document folder access is bookmark-backed, leased and coordinated', () => 
   assert.match(statItemSource, /@"classification": classification/)
 })
 
-test('iOS document pickers leave dismissal to UIKit and do not reject slow presentations', () => {
+test('iOS document pickers leave delegate dismissal to UIKit and recover failed presentations safely', () => {
   for (const implementation of ['FilePickerModule', 'DocumentFolderModule']) {
     const start = source.indexOf(`@implementation ${implementation}`)
     assert.notEqual(start, -1, `${implementation} implementation missing`)
     const end = source.indexOf('@end', start)
     assert.notEqual(end, -1, `${implementation} implementation end missing`)
     const body = source.slice(start, end)
-    assert.doesNotMatch(body, /dismissViewControllerAnimated/)
-    assert.doesNotMatch(body, /did not finish presenting/)
+    const pickStart = body.indexOf('- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:')
+    const cancelStart = body.indexOf('- (void)documentPickerWasCancelled:')
+    assert.notEqual(pickStart, -1, `${implementation} didPick method missing`)
+    assert.notEqual(cancelStart, -1, `${implementation} cancel method missing`)
+    assert.doesNotMatch(body.slice(cancelStart, pickStart), /dismissViewControllerAnimated/)
+    assert.doesNotMatch(body.slice(pickStart), /dismissViewControllerAnimated/)
+    assert.match(body, /8 \* NSEC_PER_SEC/)
+    assert.match(body, /strongController\.presentedViewController == picker/)
+    assert.match(body, /pickerPresenting = NO/)
   }
 })
 

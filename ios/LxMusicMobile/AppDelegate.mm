@@ -4121,11 +4121,29 @@ RCT_REMAP_METHOD(openDocument, openDocument:(NSDictionary *)options resolver:(RC
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
     picker.modalPresentationStyle = UIModalPresentationFullScreen;
+    self.pickerController = picker;
     self.pickerPresenting = YES;
+    __weak FilePickerModule *weakSelf = self;
+    __weak UIViewController *weakController = controller;
     [controller presentViewController:picker animated:YES completion:^{
-      self.pickerController = picker;
-      self.pickerPresenting = NO;
+      FilePickerModule *strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      if (strongSelf.pickerController != picker) {
+        if (picker.presentingViewController != nil) [picker dismissViewControllerAnimated:NO completion:nil];
+        return;
+      }
+      strongSelf.pickerPresenting = NO;
     }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      FilePickerModule *strongSelf = weakSelf;
+      if (strongSelf == nil || strongSelf.pickerController != picker || !strongSelf.pickerPresenting) return;
+      UIViewController *strongController = weakController;
+      if (picker.presentingViewController != nil || strongController.presentedViewController == picker) {
+        strongSelf.pickerPresenting = NO;
+        return;
+      }
+      [strongSelf rejectPickerWithCode:@"picker_present" message:@"File picker did not finish presenting" error:LXError(@"picker_present", @"File picker did not finish presenting")];
+    });
   });
 }
 
@@ -4791,11 +4809,31 @@ RCT_REMAP_METHOD(selectRoot, selectRootWithResolver:(RCTPromiseResolveBlock)reso
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
     picker.modalPresentationStyle = UIModalPresentationFullScreen;
+    self.pickerController = picker;
     self.pickerPresenting = YES;
+    __weak DocumentFolderModule *weakSelf = self;
+    __weak UIViewController *weakController = controller;
     [controller presentViewController:picker animated:YES completion:^{
-      self.pickerController = picker;
-      self.pickerPresenting = NO;
+      DocumentFolderModule *strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      if (strongSelf.pickerController != picker) {
+        if (picker.presentingViewController != nil) [picker dismissViewControllerAnimated:NO completion:nil];
+        return;
+      }
+      strongSelf.pickerPresenting = NO;
     }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      DocumentFolderModule *strongSelf = weakSelf;
+      if (strongSelf == nil || strongSelf.pickerController != picker || !strongSelf.pickerPresenting) return;
+      UIViewController *strongController = weakController;
+      if (picker.presentingViewController != nil || strongController.presentedViewController == picker) {
+        strongSelf.pickerPresenting = NO;
+        return;
+      }
+      [strongSelf rejectPickerWithCode:@"picker_present"
+                               message:@"Folder picker did not finish presenting"
+                                 error:LXError(@"picker_present", @"Folder picker did not finish presenting")];
+    });
   });
 }
 
