@@ -152,8 +152,8 @@ const stageSettingsSnapshot = async(
         getThemeForSetting(baseSettings),
         getThemeForSetting(candidateSettings),
       ])
-      await saveData(storageDataPrefix.setting, candidateSettings)
       wroteCandidate = true
+      await saveData(storageDataPrefix.setting, candidateSettings)
       await saveFontSize(fontSize)
       if (settingsEqual(settingState.setting, baseSettings) && commonState.fontSize === baseFontSize) {
         return { baseSettings, baseFontSize, previousTheme, nextTheme }
