@@ -16,10 +16,21 @@ import { bootLog } from '@/utils/bootLog'
 import { cheatTip } from '@/utils/tools'
 import { initializeMediaRepository } from '@/core/mediaLibrary'
 import { maybePromptForExternalDownloadFolder } from '@/core/mediaLibrary/onboarding'
+import { flushSettingsSnapshotWrite } from '@/core/settingsSync'
+import { AppState } from 'react-native'
 
 let isFirstPush = true
 let isDownloadPromptListenerRegistered = false
+let isAppStateListenerRegistered = false
+const registerSettingsFlush = () => {
+  if (isAppStateListenerRegistered) return
+  isAppStateListenerRegistered = true
+  AppState.addEventListener('change', (state) => {
+    if (state !== 'active') void flushSettingsSnapshotWrite()
+  })
+}
 const handlePushedHomeScreen = async() => {
+  registerSettingsFlush()
   if (!isDownloadPromptListenerRegistered) {
     isDownloadPromptListenerRegistered = true
     global.state_event.on('configUpdated', (keys, settings) => {
