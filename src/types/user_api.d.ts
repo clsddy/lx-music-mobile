@@ -18,6 +18,7 @@ declare namespace LX {
       name: string
       description: string
       // script: string
+      sourceHash?: string
       allowShowUpdateAlert: boolean
       author: string
       homepage: string
