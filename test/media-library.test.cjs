@@ -706,6 +706,7 @@ test('external publish journal recovers a complete sidecar group after every mov
     env.external.crashAfterMoves = crashAfter
 
     await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
+    await env.manual.releaseStaging(staging)
     assert.ok(await env.store.read('publication-journal-v1.json'))
     assert.equal(await env.memoryFs.exists(staging.directory), true)
 

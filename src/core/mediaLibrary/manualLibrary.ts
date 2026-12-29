@@ -1048,6 +1048,8 @@ export class ManualLibrary {
 
   async releaseStaging(staging: DownloadStaging) {
     this.reservedFileNames.delete(staging.audioFileName)
+    const directory = normalizePath(staging.directory)
+    if ([...this.pendingPublications.values()].some(operation => normalizePath(operation.staging.directory) === directory)) return
     await this.removePath(staging.directory).catch(() => {})
   }
 
