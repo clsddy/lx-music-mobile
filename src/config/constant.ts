@@ -80,6 +80,7 @@ export const storageDataPrefix = {
   dislikeList: '@dislike_list',
 
   userApi: '@user_api__',
+  pendingSourceArchiveRemovals: '@pending_source_archive_removals',
   downloadRootPrompted: '@download_root_prompted',
 } as const
 

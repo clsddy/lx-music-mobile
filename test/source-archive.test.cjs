@@ -119,6 +119,7 @@ test('source archive scan accepts valid local/unknown scripts and skips placehol
     ['invalid.js', 'console.log("not a source")'],
     ['notes.txt', script],
     ['large.js', script],
+    ['lx-source-tampered-000000000000.js', script],
   ])
   const access = makeAccess({
     files,
@@ -134,13 +135,63 @@ test('source archive scan accepts valid local/unknown scripts and skips placehol
   assert.equal(fileName, getSourceArchiveFileName({ id: 'u1', name: 'Fish Music' }, script))
 })
 
+test('owned source archive writes and removals never overwrite or delete a conflicting user file', async() => {
+  const loader = createLoader()
+  const {
+    getSourceArchiveFileName,
+    removeOwnedSourceArchive,
+    removeOwnedSourceArchiveByHash,
+    writeOwnedSourceArchive,
+  } = loader.load('src/core/mediaLibrary/sourceArchive.ts')
+  const sha = loader.load('src/utils/sha256.ts')
+  const info = { id: 'u1', name: 'Fish Music' }
+  const script = '/*\n * @name Fish\n */\nconsole.log("owned")'
+  const fileName = getSourceArchiveFileName(info, script)
+  const modified = '/*\n * @name Fish\n */\nconsole.log("user-edited")'
+  const files = new Map([[fileName, modified]])
+  const writes = []
+  const access = makeAccess({ files, writes })
+
+  assert.equal(await writeOwnedSourceArchive(access, info, script), 'conflict')
+  assert.equal(Buffer.from(files.get(fileName)).toString('utf8'), modified)
+  assert.equal(await removeOwnedSourceArchive(access, info, script), 'conflict')
+  assert.equal(files.has(fileName), true)
+  assert.equal(await removeOwnedSourceArchiveByHash(access, fileName, sha.sha256Hex(script)), 'conflict')
+  assert.equal(files.has(fileName), true)
+  assert.equal(writes.length, 0)
+
+  files.set(fileName, script)
+  assert.equal(await writeOwnedSourceArchive(access, info, script), 'unchanged')
+  assert.equal(await removeOwnedSourceArchive(access, info, script), 'removed')
+  assert.equal(files.has(fileName), false)
+
+  const failing = {
+    async readText() { throw new Error('provider unavailable') },
+    async writeTextAtomic() { throw new Error('must not write') },
+    async removeItems() { throw new Error('must not remove') },
+  }
+  assert.equal(await writeOwnedSourceArchive(failing, info, script), 'failed')
+  assert.equal(await removeOwnedSourceArchive(failing, info, script), 'failed')
+  assert.equal(await removeOwnedSourceArchiveByHash(failing, fileName, sha.sha256Hex(script)), 'failed')
+})
+
 test('external source sync restores scripts before audio scanning and backfills imported scripts', async() => {
   const imports = []
+  const pendingRemoved = []
   const infos = [{ id: 'u1', name: 'Fish Music', sourceHash: undefined }]
   const storedScripts = new Map([['u1', '/*\n * @name stored\n */\nconsole.log("stored")']])
   const loader = createLoader({
     '@/core/userApi': {
-      importUserApi: async(script, options) => { imports.push({ script, options }) },
+      MAX_USER_API_COUNT: 20,
+      enqueueUserApiOperation: async operation => await operation(),
+      importUserApiInQueue: async(script, options) => {
+        imports.push({ script, options })
+        return { id: 'u-imported', name: 'Incoming' }
+      },
+    },
+    '@/core/mediaLibrary/sourceArchiveState': {
+      getPendingSourceArchiveRemovals: async() => [],
+      removePendingSourceArchiveRemoval: async fileName => { pendingRemoved.push(fileName) },
     },
     '@/utils/data': {
       getUserApiList: async() => infos,
@@ -163,6 +214,51 @@ test('external source sync restores scripts before audio scanning and backfills 
   await syncExternalSourceScripts(access, { scan: false })
   assert.equal(imports.length, 1)
   assert.equal(writes.length, 1)
+  assert.deepEqual(pendingRemoved, [])
+})
+
+test('external source sync surfaces import and pending cleanup failures so first sync can retry', async() => {
+  const loader = createLoader({
+    '@/core/userApi': {
+      MAX_USER_API_COUNT: 20,
+      enqueueUserApiOperation: async operation => await operation(),
+      importUserApiInQueue: async() => { throw new Error('storage write failed') },
+    },
+    '@/core/mediaLibrary/sourceArchiveState': {
+      getPendingSourceArchiveRemovals: async() => [],
+      removePendingSourceArchiveRemoval: async() => {},
+    },
+    '@/utils/data': {
+      getUserApiList: async() => [],
+      getUserApiScript: async() => null,
+    },
+  })
+  const { syncExternalSourceScripts } = loader.load('src/core/sourceSync.ts')
+  const files = new Map([['incoming.js', '/*\n * @name incoming\n */\nconsole.log("incoming")']])
+  await assert.rejects(syncExternalSourceScripts(makeAccess({ files }), { scan: true }), /storage write failed/)
+
+  const pendingLoader = createLoader({
+    '@/core/userApi': {
+      MAX_USER_API_COUNT: 20,
+      enqueueUserApiOperation: async operation => await operation(),
+      importUserApiInQueue: async() => { throw new Error('unexpected import') },
+    },
+    '@/core/mediaLibrary/sourceArchiveState': {
+      getPendingSourceArchiveRemovals: async() => [{
+        fileName: 'lx-source-fish-0324d943d430.js',
+        sourceHash: '0'.repeat(64),
+      }],
+      removePendingSourceArchiveRemoval: async() => {},
+    },
+    '@/utils/data': {
+      getUserApiList: async() => [],
+      getUserApiScript: async() => null,
+    },
+  })
+  const { syncExternalSourceScripts: syncPending } = pendingLoader.load('src/core/sourceSync.ts')
+  const failingAccess = makeAccess({ files: new Map() })
+  failingAccess.readText = async() => { throw new Error('provider read failed') }
+  await assert.rejects(syncPending(failingAccess, { scan: false }), /Pending source archive cleanup failed/)
 })
 
 test('user API import deduplicates and mirrors scripts to the download archive; removal cleans the archive', async() => {
@@ -172,6 +268,9 @@ test('user API import deduplicates and mirrors scripts to the download archive; 
   const added = []
   const archived = []
   const removed = []
+  const pendingAdded = []
+  const pendingRemoved = []
+  let removeResult = 'removed'
   const loader = createLoader({
     '@/store/userApi': {
       state,
@@ -202,8 +301,12 @@ test('user API import deduplicates and mirrors scripts to the download archive; 
     '@/utils/nativeModules/userApi': { destroy() {}, loadScript() {} },
     '@/utils/log': { log: { info() {}, warn() {}, error() {} } },
     './mediaLibrary/sourceArchiveExternal': {
-      archiveSourceScript: async(info, script) => { archived.push([info.id, script]) },
-      removeArchivedSourceScript: async(info, script) => { removed.push([info.id, script]) },
+      archiveSourceScript: async(info, script) => { archived.push([info.id, script]); return 'written' },
+      removeArchivedSourceScript: async(info, script) => { removed.push([info.id, script]); return removeResult },
+    },
+    './mediaLibrary/sourceArchiveState': {
+      addPendingSourceArchiveRemoval: async(fileName, sourceHash) => { pendingAdded.push([fileName, sourceHash]) },
+      removePendingSourceArchiveRemoval: async fileName => { pendingRemoved.push(fileName) },
     },
   })
   const api = loader.load('src/core/userApi.ts')
@@ -222,4 +325,68 @@ test('user API import deduplicates and mirrors scripts to the download archive; 
   await api.removeUserApi(['u1', 'new-0'])
   assert.deepEqual(removed.map(item => item[0]).sort(), ['new-0', 'u1'])
   assert.equal(state.list.length, 0)
+  assert.deepEqual(pendingAdded, [])
+  assert.equal(pendingRemoved.length, 2)
+
+  await api.importUserApi(newScript)
+  removeResult = 'failed'
+  await api.removeUserApi(['new-1'])
+  assert.equal(pendingAdded.length, 1)
+  assert.match(pendingAdded[0][0], /^lx-source-Fish-[0-9a-f]{12}\.js$/)
+  assert.match(pendingAdded[0][1], /^[0-9a-f]{64}$/)
+})
+
+test('concurrent user API imports are serialized and add the same script once', async() => {
+  const state = { list: [] }
+  let infos = []
+  const scripts = new Map()
+  let addCalls = 0
+  const sha = createLoader().load('src/utils/sha256.ts')
+  const loader = createLoader({
+    '@/store/userApi': {
+      state,
+      action: {
+        setStatus() {},
+        setUserApiList(list) { state.list = list },
+        addUserApi(info) { state.list.push(info) },
+        setUserApiAllowShowUpdateAlert() {},
+      },
+    },
+    '@/utils/data': {
+      getUserApiList: async() => [...infos],
+      getUserApiScript: async id => scripts.get(id) ?? null,
+      addUserApi: async script => {
+        addCalls++
+        await new Promise(resolve => setImmediate(resolve))
+        const info = { id: `new-${addCalls}`, name: 'Fish', sourceHash: sha.sha256Hex(script), allowShowUpdateAlert: true, description: '', author: '', homepage: '', version: '' }
+        infos = [...infos, info]
+        scripts.set(info.id, script)
+        return info
+      },
+      removeUserApi: async ids => {
+        infos = infos.filter(info => !ids.includes(info.id))
+        return [...infos]
+      },
+      setUserApiAllowShowUpdateAlert: async() => {},
+    },
+    '@/utils/nativeModules/userApi': { destroy() {}, loadScript() {} },
+    '@/utils/log': { log: { info() {}, warn() {}, error() {} } },
+    './mediaLibrary/sourceArchiveExternal': {
+      archiveSourceScript: async() => 'written',
+      removeArchivedSourceScript: async() => 'removed',
+    },
+    './mediaLibrary/sourceArchiveState': {
+      addPendingSourceArchiveRemoval: async() => {},
+      removePendingSourceArchiveRemoval: async() => {},
+    },
+  })
+  const api = loader.load('src/core/userApi.ts')
+  const script = '/*\n * @name Concurrent\n */\nconsole.log("same")'
+  const [first, second] = await Promise.all([
+    api.importUserApi(script),
+    api.importUserApi(script),
+  ])
+  assert.equal(addCalls, 1)
+  assert.equal(first.id, second.id)
+  assert.equal(state.list.length, 1)
 })

@@ -1,10 +1,14 @@
 import type { ExternalRootAccess } from '@/core/mediaLibrary/ports'
 import {
-  getSourceArchiveFileName,
-  normalizeSourceScript,
+  removeOwnedSourceArchiveByHash,
   scanArchivedSourceScripts,
+  writeOwnedSourceArchive,
 } from '@/core/mediaLibrary/sourceArchive'
-import { importUserApi } from '@/core/userApi'
+import {
+  getPendingSourceArchiveRemovals,
+  removePendingSourceArchiveRemoval,
+} from '@/core/mediaLibrary/sourceArchiveState'
+import { enqueueUserApiOperation, importUserApiInQueue, MAX_USER_API_COUNT } from '@/core/userApi'
 import { getUserApiList, getUserApiScript } from '@/utils/data'
 
 export interface ExternalSourceSyncOptions {
@@ -15,21 +19,29 @@ export const syncExternalSourceScripts = async(
   access: ExternalRootAccess,
   options: ExternalSourceSyncOptions,
 ) => {
-  if (options.scan) {
-    const scripts = await scanArchivedSourceScripts(access)
-    for (const item of scripts) {
-      await importUserApi(item.script, { archive: false }).catch(() => {})
+  await enqueueUserApiOperation(async() => {
+    const pendingRemovals = await getPendingSourceArchiveRemovals()
+    for (const entry of pendingRemovals) {
+      const result = await removeOwnedSourceArchiveByHash(access, entry.fileName, entry.sourceHash)
+      if (result === 'failed') throw new Error('Pending source archive cleanup failed')
+      await removePendingSourceArchiveRemoval(entry.fileName)
     }
-  }
 
-  const infos = await getUserApiList()
-  for (const info of infos) {
-    const script = await getUserApiScript(info.id).catch(() => null)
-    if (!script) continue
-    const normalized = normalizeSourceScript(script)
-    const fileName = getSourceArchiveFileName(info, normalized)
-    const current = await access.readText(fileName).catch(() => null)
-    if (current === normalized) continue
-    await access.writeTextAtomic(fileName, normalized).catch(() => {})
-  }
+    let infos = await getUserApiList()
+    if (options.scan) {
+      const scripts = await scanArchivedSourceScripts(access)
+      for (const item of scripts) {
+        if (infos.length >= MAX_USER_API_COUNT) break
+        const imported = await importUserApiInQueue(item.script, { archive: false })
+        if (!infos.some(info => info.id === imported.id)) infos = [...infos, imported]
+      }
+    }
+
+    for (const info of infos) {
+      const script = await getUserApiScript(info.id)
+      if (!script) continue
+      const result = await writeOwnedSourceArchive(access, info, script)
+      if (result === 'failed') throw new Error('Source archive backfill failed')
+    }
+  })
 }
