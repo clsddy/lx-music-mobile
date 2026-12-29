@@ -215,9 +215,12 @@ class FakeExternalBackend {
     this.displayName = 'External'
     this.rootId = 'root-1'
     this.scanCalls = 0
+    this.beginCalls = 0
+    this.releaseCalls = 0
     this.readPaths = []
     this.classifications = new Map(options.classifications ?? [])
     this.failMove = false
+    this.scanGate = null
   }
 
   status() {
@@ -244,6 +247,7 @@ class FakeExternalBackend {
 
   async beginAccess() {
     if (!this.configured || !this.available) throw new Error('root unavailable')
+    this.beginCalls++
     const fs = this.fs
     const backend = this
     return {
@@ -260,6 +264,7 @@ class FakeExternalBackend {
       },
       async scanPage(cursor, limit) {
         backend.scanCalls++
+        if (backend.scanGate) await backend.scanGate
         const all = (await fs.readDir(backend.appRootPath)).filter(item => item.isFile).sort((a, b) => a.name.localeCompare(b.name))
         const offset = Number(cursor || 0)
         const slice = all.slice(offset, offset + limit)
@@ -280,6 +285,7 @@ class FakeExternalBackend {
           items,
           nextCursor: offset + limit < all.length ? String(offset + limit) : null,
           skipped,
+          total: all.length,
         }
       },
       async moveItems(items, mode) {
@@ -308,7 +314,13 @@ class FakeExternalBackend {
       async stat(relativePath) {
         return fs.stat(`${backend.appRootPath}/${relativePath}`).catch(() => null)
       },
-      async release() {},
+      async compareItem(relativePath, sourcePath) {
+        const target = fs.files.get(`${backend.appRootPath}/${relativePath}`)
+        const source = fs.files.get(normalize(sourcePath))
+        if (!target || !source) return false
+        return Buffer.from(target.bytes).equals(Buffer.from(source.bytes))
+      },
+      async release() { backend.releaseCalls++ },
     }
   }
 }
@@ -403,6 +415,7 @@ test('canonical identity, SHA-256 keys and sidecar lyric names remain exact', ()
   const identityModule = loader.load('src/core/mediaLibrary/identity.ts')
   assert.equal(sha.sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
   assert.equal(sha.sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  assert.equal(sha.sha256Hex('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'), '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1')
   assert.equal(identityModule.getCanonicalKey(song(), 'flac'), 'kw:42:flac')
   const cd = identityModule.createSidecarGroup('Song.flac', 'kw:42:flac')
   const hires = identityModule.createSidecarGroup('Song.flac', 'kw:42:flac24bit')
@@ -427,6 +440,24 @@ test('manual publish moves the whole sidecar group to the external root', async(
   const sidecar = JSON.parse(await env.memoryFs.readText(`/external-root/lxmusic/${entry.sidecars.metadata}`))
   assert.equal(sidecar.identity.quality, 'flac')
   assert.equal(sidecar.sidecarGroup.lyric, entry.sidecars.lyric)
+})
+
+test('startup does not block on an external provider scan', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true } })
+  await env.memoryFs.mkdirp(env.external.appRootPath)
+  env.memoryFs.putBytes('/external-root/lxmusic/Local.mp3', validMp3())
+  let releaseScan
+  env.external.scanGate = new Promise(resolve => { releaseScan = resolve })
+  const initialized = env.manual.initialize()
+  assert.equal(await Promise.race([
+    initialized.then(() => true),
+    new Promise(resolve => setTimeout(() => resolve(false), 20)),
+  ]), true)
+  assert.equal(env.manual.getEntries().length, 0)
+  releaseScan()
+  await env.manual.waitForPendingRefresh()
+  assert.equal(env.external.scanCalls, 1)
+  assert.equal(env.manual.getEntries()[0].relativePath, 'Local.mp3')
 })
 
 test('external failure falls back to sandbox and a later authorization publishes once', async() => {
@@ -463,6 +494,67 @@ test('optional sandbox copy is doubled storage and removal cleans both owners', 
   assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${entry.relativePath}`), false)
 })
 
+test('a fallback publish recovers when the external target already exists', async() => {
+  const env = createEnvironment({ external: { configured: false, available: false } })
+  const { staging, id } = await stageAudio(env)
+  const pending = await env.manual.publishStaging(staging, id, metadata)
+  assert.equal(pending.status, 'fallback-pending-publish')
+
+  await env.memoryFs.mkdirp(env.external.appRootPath)
+  for (const file of (await env.memoryFs.readDir('/sandbox/download/lxmusic')).filter(item => item.isFile)) {
+    env.memoryFs.putBytes(`/external-root/lxmusic/${file.name}`, await env.memoryFs.readPrefix(file.path, file.size))
+  }
+  env.external.configured = true
+  env.external.available = true
+  assert.equal(await env.manual.retryPendingPublishing(), 1)
+  const recovered = env.manual.getEntryById(pending.id)
+  assert.equal(recovered.layer, 'external')
+  assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${pending.relativePath}`), false)
+})
+
+test('fallback recovery completes missing sidecars before deleting sandbox copies', async() => {
+  const env = createEnvironment({ external: { configured: false, available: false } })
+  const { staging, id } = await stageAudio(env)
+  env.memoryFs.putText(`${staging.directory}/${staging.sidecarGroup.lyric}`, '[00:00]Lyric')
+  const pending = await env.manual.publishStaging(staging, id, metadata)
+  assert.ok(pending.sidecars.lyric)
+
+  await env.memoryFs.mkdirp(env.external.appRootPath)
+  for (const file of (await env.memoryFs.readDir('/sandbox/download/lxmusic')).filter(item => item.isFile)) {
+    if (file.name === pending.sidecars.lyric) continue
+    env.memoryFs.putBytes(`/external-root/lxmusic/${file.name}`, await env.memoryFs.readPrefix(file.path, file.size))
+  }
+  env.external.configured = true
+  env.external.available = true
+  env.external.failMove = true
+  assert.equal(await env.manual.retryPendingPublishing(), 0)
+  assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${pending.sidecars.lyric}`), true)
+
+  env.external.failMove = false
+  assert.equal(await env.manual.retryPendingPublishing(), 1)
+  assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${pending.sidecars.lyric}`), true)
+  assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${pending.sidecars.lyric}`), false)
+})
+
+test('fallback recovery completes when the audio was moved before the process stopped', async() => {
+  const env = createEnvironment({ external: { configured: false, available: false } })
+  const { staging, id } = await stageAudio(env)
+  const pending = await env.manual.publishStaging(staging, id, metadata)
+
+  await env.memoryFs.mkdirp(env.external.appRootPath)
+  for (const file of (await env.memoryFs.readDir('/sandbox/download/lxmusic')).filter(item => item.isFile)) {
+    env.memoryFs.putBytes(`/external-root/lxmusic/${file.name}`, await env.memoryFs.readPrefix(file.path, file.size))
+    await env.memoryFs.unlink(file.path)
+  }
+  env.external.configured = true
+  env.external.available = true
+  assert.equal(await env.manual.retryPendingPublishing(), 1)
+  const recovered = env.manual.getEntryById(pending.id)
+  assert.equal(recovered.layer, 'external')
+  assert.equal(recovered.status, 'complete')
+  assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${pending.relativePath}`), true)
+})
+
 test('legacy files play from local paths without inventing an online identity', async() => {
   const env = createEnvironment()
   const rootPath = '/sandbox/download/lxmusic'
@@ -472,12 +564,34 @@ test('legacy files play from local paths without inventing an online identity', 
   const entry = env.manual.getEntries().find(item => item.relativePath === 'Old Song.mp3')
   assert.equal(entry.legacy, true)
   assert.equal(entry.identity, null)
+  assert.equal(entry.name, 'Old Song')
+  assert.equal(entry.singer, 'Artist')
   assert.equal(await env.manual.resolveByIdentity(identity('320k', '42')), null)
   const lease = await env.manual.resolveByPath(`${rootPath}/Old Song.mp3`)
   assert.ok(lease)
   assert.equal(lease.origin, 'manual-sandbox')
   lease.release()
   lease.release()
+})
+
+test('local-path miss releases the external security-scope token', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true } })
+  const { staging, id } = await stageAudio(env)
+  await env.manual.publishStaging(staging, id, metadata)
+  const begins = env.external.beginCalls
+  const releases = env.external.releaseCalls
+  assert.equal(await env.manual.resolveByPath('/unmanaged/local-song.mp3'), null)
+  assert.equal(env.external.beginCalls, begins + 1)
+  assert.equal(env.external.releaseCalls, releases + 1)
+})
+
+test('manual library startup removes abandoned staging directories without touching downloads', async() => {
+  const env = createEnvironment()
+  env.memoryFs.putBytes('/sandbox/download/lxmusic/Keep.mp3', validMp3())
+  env.memoryFs.putBytes('/sandbox/download/lxmusic/.lxmusic/staging/crashed/Song.mp3.part', validMp3())
+  await env.manual.initialize()
+  assert.equal(await env.memoryFs.exists('/sandbox/download/lxmusic/.lxmusic/staging/crashed/Song.mp3.part'), false)
+  assert.equal(await env.memoryFs.exists('/sandbox/download/lxmusic/Keep.mp3'), true)
 })
 
 test('external manifest is preferred until it is corrupt; scan never reads audio content', async() => {
@@ -519,6 +633,7 @@ test('external manifest is preferred until it is corrupt; scan never reads audio
     }],
   }))
   await env.manual.initialize()
+  await env.manual.waitForPendingRefresh()
   assert.equal(env.external.scanCalls, 0)
   env.memoryFs.putText('/external-root/lxmusic/.lxmusic/manifest-v1.json', '{broken')
   env.external.readPaths.length = 0
@@ -540,11 +655,17 @@ test('placeholder and unknown provider files stay unindexed during automatic sca
   env.memoryFs.putBytes('/external-root/lxmusic/Provider.mp3', validMp3())
   env.memoryFs.putBytes('/external-root/lxmusic/Local.mp3', validMp3())
   await env.manual.initialize()
+  await env.manual.waitForPendingRefresh()
   const entries = env.manual.getEntries()
   assert.equal(entries.length, 1)
   assert.equal(entries[0].relativePath, 'Local.mp3')
   assert.equal(env.external.readPaths.some(value => value.endsWith('.mp3')), false)
   assert.equal(env.manual.getScanProgress().skipped, 2)
+
+  await env.manual.refreshExternal(true, true)
+  const explicit = env.manual.getEntries()
+  assert.ok(explicit.some(entry => entry.relativePath === 'Provider.mp3'))
+  assert.equal(explicit.some(entry => entry.relativePath === 'Cloud.mp3'), false)
 })
 
 test('online cache enforces LRU, single-flight, active leases and cache-only cleanup', async() => {
@@ -619,6 +740,15 @@ test('online cache startup removes partial and orphan files and repairs system-c
   assert.equal((await cacheAfterSystemClear.getUsage()).entryCount, 0)
 })
 
+test('online cache pauses writes when the filesystem is low on free space', async() => {
+  const env = createEnvironment({ getLimitBytes: () => 1024 * 1024 * 1024 })
+  env.memoryFs.freeBytes = 64 * 1024 * 1024
+  await env.cache.initialize()
+  const plan = await env.cache.reserveWrite({ identity: identity('flac', 'low'), extension: 'flac', expectedSize: 1024 * 1024 })
+  assert.equal(plan, null)
+  assert.equal((await env.cache.getUsage()).lowSpace, true)
+})
+
 test('content repository resolves manual before cache and returns a releasable lease', async() => {
   const env = createEnvironment({ external: { configured: true, available: true }, getLimitBytes: () => 1024 })
   const cachePlan = await env.cache.reserveWrite({ identity: identity('flac', '99'), extension: 'flac', expectedSize: 128 })
@@ -634,6 +764,40 @@ test('content repository resolves manual before cache and returns a releasable l
   assert.equal(fromManual.origin, 'manual-external')
   assert.equal(fromManual.manualEntryId, manual.id)
   fromManual.release()
+})
+
+test('canonical-key single-flight makes playback wait for manual and FLAC cache transfers', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true }, getLimitBytes: () => 1024 * 1024 })
+  await env.repository.initialize()
+  let finishManual
+  env.repository.registerManualTransfer('kw:42:flac', new Promise(resolve => { finishManual = resolve }))
+  let manualSettled = false
+  const playbackDuringManual = env.repository.resolveOnline(song('42'), 'flac')
+  playbackDuringManual.then(() => { manualSettled = true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(manualSettled, false)
+  const { staging, id } = await stageAudio(env, { identity: identity('flac', '42') })
+  await env.manual.publishStaging(staging, id, metadata)
+  finishManual()
+  const manualLease = await playbackDuringManual
+  assert.equal(manualLease.origin, 'manual-external')
+  manualLease.release()
+
+  const reservation = await env.cache.reserveWrite({
+    identity: identity('flac', '77'),
+    extension: 'flac',
+    expectedSize: 128,
+  })
+  let cacheSettled = false
+  const playbackDuringCacheWrite = env.repository.resolveOnline(song('77'), 'flac')
+  playbackDuringCacheWrite.then(() => { cacheSettled = true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(cacheSettled, false)
+  env.memoryFs.putBytes(reservation.finalPath, validFlac(128))
+  await env.cache.commitWrite(reservation.key, 128)
+  const cacheLease = await playbackDuringCacheWrite
+  assert.equal(cacheLease.origin, 'online-cache')
+  cacheLease.release()
 })
 
 test('cloud scan capability is explicitly disabled and defaults to unknown', async() => {

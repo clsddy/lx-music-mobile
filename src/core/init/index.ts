@@ -18,7 +18,16 @@ import { initializeMediaRepository } from '@/core/mediaLibrary'
 import { maybePromptForExternalDownloadFolder } from '@/core/mediaLibrary/onboarding'
 
 let isFirstPush = true
+let isDownloadPromptListenerRegistered = false
 const handlePushedHomeScreen = async() => {
+  if (!isDownloadPromptListenerRegistered) {
+    isDownloadPromptListenerRegistered = true
+    global.state_event.on('configUpdated', (keys, settings) => {
+      if (keys.includes('common.isAgreePact') && settings['common.isAgreePact'] === true) {
+        void maybePromptForExternalDownloadFolder()
+      }
+    })
+  }
   await cheatTip()
   if (settingState.setting['common.isAgreePact']) {
     if (isFirstPush) {

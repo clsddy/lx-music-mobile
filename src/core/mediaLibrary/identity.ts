@@ -82,7 +82,8 @@ export const parseSidecarGroup = (value: unknown): SidecarGroup | null => {
 export const parseMediaSidecarMetadata = (value: string): MediaSidecarMetadata | null => {
   try {
     const data = JSON.parse(value) as Partial<MediaSidecarMetadata>
-    if (!data || typeof data !== 'object' || data.schemaVersion !== 1) return null
+    if (!data || typeof data !== 'object') return null
+    if (data.schemaVersion != null && data.schemaVersion !== 1) return null
     const name = typeof data.name === 'string' ? data.name : ''
     const singer = typeof data.singer === 'string' ? data.singer : ''
     const albumName = typeof data.albumName === 'string' ? data.albumName : ''

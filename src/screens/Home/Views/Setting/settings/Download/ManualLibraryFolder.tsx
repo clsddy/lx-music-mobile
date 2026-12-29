@@ -47,7 +47,7 @@ export default memo(() => {
     setBusy(true)
     try {
       const manual = await getManualLibrary()
-      await manual.refreshIndex(false)
+      await manual.refreshIndex(true)
       await refresh()
     } catch {} finally {
       setBusy(false)
@@ -66,13 +66,26 @@ export default memo(() => {
         {status?.pathHint ? <Text size={11} color={theme['c-font-label']} numberOfLines={2} style={styles.path}>{status.pathHint}</Text> : null}
         {scanning
           ? (
-            <Text size={11} color={theme['c-font-label']} style={styles.progress}>
-              {t('setting_download_external_scanning', {
-                scanned: progress.scanned,
-                matched: progress.matched,
-                skipped: progress.skipped,
-              })}
-            </Text>
+            <>
+              <Text size={11} color={theme['c-font-label']} style={styles.progress}>
+                {t('setting_download_external_scanning', {
+                  scanned: progress.scanned,
+                  matched: progress.matched,
+                  skipped: progress.skipped,
+                })}
+              </Text>
+              <View style={[styles.progressTrack, { backgroundColor: theme['c-primary-light-800-alpha-500'] }]}>
+                <View
+                  style={[
+                    styles.progressBar,
+                    {
+                      width: `${Math.max(4, Math.min(100, progress.total > 0 ? progress.scanned / progress.total * 100 : 12))}%`,
+                      backgroundColor: theme['c-primary'],
+                    },
+                  ]}
+                />
+              </View>
+            </>
             )
           : null}
         <View style={styles.actions}>
@@ -99,6 +112,16 @@ const styles = createStyle({
   },
   progress: {
     marginBottom: 6,
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  progressBar: {
+    height: '100%',
+    borderRadius: 4,
   },
   actions: {
     flexDirection: 'row',

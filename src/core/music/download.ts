@@ -19,7 +19,13 @@ export const getMusicUrlInfo = async({ musicInfo, isRefresh, allowToggleSource =
   //   if (path) return path
   // }
 
-  return getOnlineMusicUrlInfo({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource, allowToggleSource })
+  return getOnlineMusicUrlInfo({
+    musicInfo: musicInfo.metadata.musicInfo,
+    quality: musicInfo.metadata.quality,
+    isRefresh,
+    onToggleSource,
+    allowToggleSource,
+  }).then(({ url, quality }) => ({ url, quality }))
 }
 
 export const getMusicUrl = async(args: Parameters<typeof getMusicUrlInfo>[0]) => {

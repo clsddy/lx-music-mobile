@@ -117,11 +117,14 @@ export interface OnlineCacheUsage {
   reservedBytes: number
   limitBytes: number
   entryCount: number
+  availableBytes: number | null
+  lowSpace: boolean
 }
 
 export interface ScanProgress {
   phase: 'starting' | 'scanning' | 'manifest' | 'complete'
   scanned: number
+  total: number
   matched: number
   skipped: number
   done: boolean
@@ -151,6 +154,7 @@ export interface ExternalScanPage {
   items: ExternalScanItem[]
   nextCursor: string | null
   skipped: number
+  total: number
 }
 
 export interface DownloadMetadataInput {
@@ -160,6 +164,7 @@ export interface DownloadMetadataInput {
 }
 
 export interface NativeFlacCacheConfig {
+  transferId: string
   key: string
   partPath: string
   finalPath: string

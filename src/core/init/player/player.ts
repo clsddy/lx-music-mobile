@@ -1,5 +1,5 @@
 import { addPlayedList, clearPlayedList } from '@/core/player/playedList'
-import { pause, playNext } from '@/core/player/player'
+import { pause, playNext, releaseActiveMediaLease } from '@/core/player/player'
 import { setStatusText, setIsPlay } from '@/core/player/playStatus'
 // import { resetPlayerMusicInfo } from '@/core/player/playInfo'
 import { setStop } from '@/plugins/player'
@@ -18,6 +18,7 @@ export default async(setting: LX.AppSetting) => {
   }
 
   const handleEnded = () => {
+    releaseActiveMediaLease()
     // setTimeout(() => {
     if (global.lx.isPlayedStop) {
       setStatusText(global.i18n.t('player__end'))
@@ -35,6 +36,11 @@ export default async(setting: LX.AppSetting) => {
     setIsPlay(false)
     setStatusText('')
     void setStop()
+  }
+
+  const handleError = () => {
+    releaseActiveMediaLease()
+    setPauseStatus()
   }
 
   const updatePic = () => {
@@ -56,7 +62,7 @@ export default async(setting: LX.AppSetting) => {
 
   global.app_event.on('play', setPlayStatus)
   global.app_event.on('pause', setPauseStatus)
-  global.app_event.on('error', setPauseStatus)
+  global.app_event.on('error', handleError)
   global.app_event.on('stop', setStopStatus)
   global.app_event.on('playerEnded', handleEnded)
   global.app_event.on('picUpdated', updatePic)

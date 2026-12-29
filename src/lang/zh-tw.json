@@ -384,6 +384,7 @@
   "setting_online_cache_clear": "清理線上快取",
   "setting_online_cache_clear_tip": "只清理線上快取，不會刪除手動下載或外部資料夾中的檔案。",
   "setting_online_cache_clear_success": "線上快取已清理",
+  "setting_online_cache_low_space": "裝置剩餘空間不足，線上快取已暫停寫入，目前播放不受影響。",
   "setting_list_add_music_location_type": "添加歌曲到清單時的位置",
   "setting_list_add_music_location_type_bottom": "底部",
   "setting_list_add_music_location_type_top": "頂部",

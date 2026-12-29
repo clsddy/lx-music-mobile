@@ -19,7 +19,14 @@ export default memo(() => {
   const t = useI18n()
   const theme = useTheme()
   const limitMiB = useSettingValue('onlineCache.limitMiB')
-  const [usage, setUsage] = useState<OnlineCacheUsage>({ usedBytes: 0, reservedBytes: 0, limitBytes: 0, entryCount: 0 })
+  const [usage, setUsage] = useState<OnlineCacheUsage>({
+    usedBytes: 0,
+    reservedBytes: 0,
+    limitBytes: 0,
+    entryCount: 0,
+    availableBytes: null,
+    lowSpace: false,
+  })
   const [cleaning, setCleaning] = useState(false)
 
   const refreshUsage = useCallback(async() => {
@@ -81,6 +88,7 @@ export default memo(() => {
           : t('setting_online_cache_disabled')}
       </Text>
       <Text size={11} color={theme['c-font-label']} style={styles.note}>{t('setting_online_cache_clear_tip')}</Text>
+      {usage.lowSpace ? <Text size={11} color={theme['c-font-label']} style={styles.note}>{t('setting_online_cache_low_space')}</Text> : null}
       <View style={styles.actions}>
         <Button disabled={cleaning || usage.usedBytes <= 0} onPress={handleClear}>{t('setting_online_cache_clear')}</Button>
       </View>

@@ -1,6 +1,6 @@
 import type { ManualLibrary } from './manualLibrary'
 import type { OnlineCache } from './onlineCache'
-import { getCanonicalIdentity } from './identity'
+import { getCanonicalIdentity, getCanonicalKeyFromIdentity } from './identity'
 import type { MediaLease, NativeFlacCacheConfig, ResolvedMedia } from './types'
 
 export interface CacheWriteSession {
@@ -12,6 +12,7 @@ export interface CacheWriteSession {
 export class ContentRepository {
   readonly manual: ManualLibrary
   readonly cache: OnlineCache
+  private readonly manualTransfers = new Map<string, Set<Promise<void>>>()
 
   constructor(manual: ManualLibrary, cache: OnlineCache) {
     this.manual = manual
@@ -24,18 +25,57 @@ export class ContentRepository {
 
   async resolveOnline(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality): Promise<ResolvedMedia | null> {
     const identity = getCanonicalIdentity(musicInfo, quality)
-    const manual = await this.manual.resolveByIdentity(identity)
-    if (manual) return manual
-    const cached = await this.cache.acquire(identity)
-    if (!cached) return null
-    return {
-      filePath: cached.filePath,
-      quality,
-      origin: 'online-cache',
-      key: cached.key,
-      cacheKey: cached.key,
-      release: cached.release,
+    const key = getCanonicalKeyFromIdentity(identity)
+    while (true) {
+      const manual = await this.manual.resolveByIdentity(identity)
+      if (manual) return manual
+      const cached = await this.cache.acquire(identity)
+      if (cached) {
+        return {
+          filePath: cached.filePath,
+          quality,
+          origin: 'online-cache',
+          key: cached.key,
+          cacheKey: cached.key,
+          release: cached.release,
+        }
+      }
+      const pendingManual = this.manualTransfers.get(key)
+      const pendingCache = this.cache.hasReservation(key)
+      if (!pendingManual?.size && !pendingCache) return null
+      await Promise.all([
+        this.waitForManualTransfers(key),
+        this.cache.waitForReservation(key),
+      ])
     }
+  }
+
+  registerManualTransfer(key: string, transfer: Promise<unknown>) {
+    const settled = transfer.then(() => undefined, () => undefined)
+    let transfers = this.manualTransfers.get(key)
+    if (!transfers) {
+      transfers = new Set()
+      this.manualTransfers.set(key, transfers)
+    }
+    transfers.add(settled)
+    void settled.finally(() => {
+      const current = this.manualTransfers.get(key)
+      if (!current) return
+      current.delete(settled)
+      if (!current.size) this.manualTransfers.delete(key)
+    })
+  }
+
+  private async waitForManualTransfers(key: string) {
+    while (true) {
+      const pending = this.manualTransfers.get(key)
+      if (!pending?.size) return
+      await Promise.all([...pending])
+    }
+  }
+
+  async waitForOnlineWrite(key: string) {
+    await this.cache.waitForReservation(key)
   }
 
   async resolveLocalPath(filePath: string): Promise<MediaLease | null> {
@@ -53,8 +93,11 @@ export class ContentRepository {
     extension?: string
     expectedSize?: number | null
   }): Promise<CacheWriteSession | null> {
+    await this.initialize()
     const identity = getCanonicalIdentity(musicInfo, quality)
-    const key = `${identity.source}:${identity.musicId}:${identity.quality}`
+    const key = getCanonicalKeyFromIdentity(identity)
+    await this.waitForManualTransfers(key)
+    if (this.manual.getEntryById(`manual:${key}`)) return null
     if (this.cache.hasEntry(identity) || this.cache.hasReservation(key)) return null
     const config = await this.cache.reserveWrite({
       identity,

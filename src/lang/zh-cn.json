@@ -384,6 +384,7 @@
   "setting_online_cache_clear": "清理在线缓存",
   "setting_online_cache_clear_tip": "只清理在线缓存，不会删除手动下载或外部文件夹中的文件。",
   "setting_online_cache_clear_success": "在线缓存已清理",
+  "setting_online_cache_low_space": "设备剩余空间不足，在线缓存已暂停写入，当前播放不受影响。",
   "setting_list_add_music_location_type": "添加歌曲到列表时的位置",
   "setting_list_add_music_location_type_bottom": "底部",
   "setting_list_add_music_location_type_top": "顶部",
