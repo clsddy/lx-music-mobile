@@ -10,21 +10,9 @@ import Version from './settings/Version'
 import About from './settings/About'
 import Download from './settings/Download'
 import Advanced from './settings/Advanced'
+import type { SettingScreenIds } from './categories'
 
-export const SETTING_SCREENS = [
-  'basic',
-  'player',
-  'download',
-  'advanced',
-  'backup',
-  'sync',
-  'other',
-  'lyric_desktop',
-  'version',
-  'about',
-] as const
-
-export type SettingScreenIds = typeof SETTING_SCREENS[number]
+export { SETTING_SCREENS, type SettingScreenIds } from './categories'
 
 // interface MainProps {
 //   onUpdateActiveId: (id: string) => void
