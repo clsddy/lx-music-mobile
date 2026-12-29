@@ -99,5 +99,16 @@ test('home shell and settings use the layered navigation instead of the legacy d
   assert.match(verticalSettings, /SETTING_GROUPS\.map/)
   assert.match(verticalSettings, /testID=\{`setting-category-\$\{id\}`\}/)
   assert.match(verticalSettings, /testID="setting-detail-back"/)
+  assert.match(verticalSettings, /handleSettingDetailBack\(activeId, commonState\.navActiveId, handleBack\)/)
   assert.doesNotMatch(verticalSettings, /<FlatList/)
+})
+
+test('hidden settings detail never consumes Android back while another primary tab is active', () => {
+  const { handleSettingDetailBack } = loadTs('src/screens/Home/Views/Setting/Vertical/backHandler.ts')
+  let backCalls = 0
+  assert.equal(handleSettingDetailBack('advanced', 'nav_download', () => { backCalls++ }), false)
+  assert.equal(handleSettingDetailBack(null, 'nav_setting', () => { backCalls++ }), false)
+  assert.equal(backCalls, 0)
+  assert.equal(handleSettingDetailBack('advanced', 'nav_setting', () => { backCalls++ }), true)
+  assert.equal(backCalls, 1)
 })
