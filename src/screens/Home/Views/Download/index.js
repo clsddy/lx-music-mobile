@@ -202,6 +202,7 @@ export default () => {
           songId: path,
           picUrl: '',
           ext: entry.ext,
+          manualEntryId: entry.id,
         },
       }
       addTempPlayList([{ listId: LIST_IDS.PLAY_LATER, musicInfo, isTop: true }])

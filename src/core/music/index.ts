@@ -57,6 +57,16 @@ const resolveRepositoryForMusic = async(
   }
   if (musicInfo.source === 'local') {
     const repository = await getMediaRepository()
+    const manualEntryId = (musicInfo.meta as typeof musicInfo.meta & { manualEntryId?: string }).manualEntryId
+    if (manualEntryId) {
+      const resolved = await repository.resolveManualEntry(manualEntryId)
+      if (!resolved) throw new Error('Manual media is unavailable')
+      return {
+        url: resolved.filePath,
+        quality: resolved.quality,
+        lease: resolved,
+      }
+    }
     const resolved = await repository.resolveLocalPath(musicInfo.meta.filePath)
     if (!resolved) return null
     return {
@@ -95,6 +105,7 @@ export const getMusicUrlInfo = async({
   onToggleSource,
   allowToggleSource,
   claimPlayback = false,
+  replacingRemoteLease,
 }: {
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   isRefresh?: boolean
@@ -102,6 +113,7 @@ export const getMusicUrlInfo = async({
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
   claimPlayback?: boolean
+  replacingRemoteLease?: MediaLease
 }): Promise<CoreMusicUrlInfo> => {
   const repositoryResult = await resolveRepositoryForMusic(musicInfo)
   if (repositoryResult) return repositoryResult
@@ -110,7 +122,12 @@ export const getMusicUrlInfo = async({
     const resolvedQuality = result.quality ?? musicInfo.metadata.quality
     if (claimPlayback && resolvedQuality) {
       const repository = await getMediaRepository()
-      const playback = await repository.resolvePlayback(musicInfo.metadata.musicInfo, resolvedQuality, result.url)
+      const playback = await repository.resolvePlayback(
+        musicInfo.metadata.musicInfo,
+        resolvedQuality,
+        result.url,
+        replacingRemoteLease,
+      )
       if (playback.type === 'resolved') {
         return {
           url: playback.media.filePath,
@@ -131,7 +148,12 @@ export const getMusicUrlInfo = async({
     if (resolvedQuality) {
       if (claimPlayback) {
         const repository = await getMediaRepository()
-        const playback = await repository.resolvePlayback(resolvedMusicInfo, resolvedQuality, result.url)
+        const playback = await repository.resolvePlayback(
+          resolvedMusicInfo,
+          resolvedQuality,
+          result.url,
+          replacingRemoteLease,
+        )
         if (playback.type === 'resolved') {
           return {
             url: playback.media.filePath,

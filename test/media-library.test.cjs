@@ -674,6 +674,19 @@ test('real file store recovery handles crashes between both index renames', asyn
   await manual.initialize()
   assert.equal(manual.getEntryById(`manual:${fallbackKey}`)?.status, 'fallback-pending-publish')
   assert.equal(manual.getUsage().fallbackCount, 1)
+
+  const stagingDirectory = `${sandboxRoot}/.lxmusic/staging/corrupt-journal`
+  fs.mkdirSync(stagingDirectory, { recursive: true })
+  fs.writeFileSync(`${stagingDirectory}/protected.flac`, Buffer.from(validFlac()))
+  fs.writeFileSync(`${storeDirectory}/publication-journal-v1.json`, '{broken', 'utf8')
+  const protectedManual = new ManualLibrary({
+    fs: nodeFs,
+    localStore: new FileJsonDocumentStore(nodeFs, storeDirectory),
+    external: null,
+    getSavePath: () => sandboxRoot,
+  })
+  await protectedManual.initialize()
+  assert.equal(fs.existsSync(`${stagingDirectory}/protected.flac`), true)
 })
 
 test('manual publish moves the whole sidecar group to the external root', async() => {
@@ -760,6 +773,72 @@ test('external publish recovery completes optional sandbox copies after interrup
     assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${name}`), true)
     assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${name}`), true)
   }
+})
+
+test('external publish recovery cleans a partial target before completing from staging', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true } })
+  const { staging, id } = await stageAudio(env)
+  env.external.crashAfterMoves = 0
+  await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
+  env.memoryFs.putBytes(`/external-root/lxmusic/${staging.audioFileName}`, new Uint8Array([1, 2, 3]))
+
+  const restarted = new env.ManualLibrary({
+    fs: env.memoryFs,
+    localStore: env.store,
+    external: env.external,
+    getSavePath: () => '/sandbox/download/lxmusic',
+    now: () => 1_700_000_000_000,
+  })
+  await restarted.initialize()
+  await restarted.waitForPendingRefresh()
+  const entry = restarted.getEntryById(`manual:${id.source}:${id.musicId}:${id.quality}`)
+  assert.equal(entry?.layer, 'external')
+  assert.equal(await env.memoryFs.stat(`/external-root/lxmusic/${staging.audioFileName}`).then(stat => stat.size), 256)
+  assert.equal(await env.store.read('publication-journal-v1.json'), null)
+})
+
+test('external publish recovery preserves journal and staging when targets are not local', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true } })
+  const { staging, id } = await stageAudio(env)
+  env.external.crashAfterMoves = 0
+  await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
+  env.external.classifications.set(staging.audioFileName, 'placeholder')
+
+  const restarted = new env.ManualLibrary({
+    fs: env.memoryFs,
+    localStore: env.store,
+    external: env.external,
+    getSavePath: () => '/sandbox/download/lxmusic',
+    now: () => 1_700_000_000_000,
+  })
+  await restarted.initialize()
+  await restarted.waitForPendingRefresh()
+  assert.equal(restarted.getEntryById(`manual:${id.source}:${id.musicId}:${id.quality}`), null)
+  assert.equal(await env.memoryFs.exists(staging.directory), true)
+  assert.ok(await env.store.read('publication-journal-v1.json'))
+})
+
+test('manual library keeps staging untouched when the publication journal cannot be read', async() => {
+  const env = createEnvironment()
+  const stagingDirectory = '/sandbox/download/lxmusic/.lxmusic/staging/preserved'
+  env.memoryFs.putBytes(`${stagingDirectory}/song.flac`, validFlac())
+  const failingStore = {
+    async read(name) {
+      if (name === 'publication-journal-v1.json') throw new Error('journal read failure')
+      return env.store.read(name)
+    },
+    async write(name, value) { return env.store.write(name, value) },
+    async remove(name) { return env.store.remove(name) },
+  }
+  const manual = new env.ManualLibrary({
+    fs: env.memoryFs,
+    localStore: failingStore,
+    external: null,
+    getSavePath: () => '/sandbox/download/lxmusic',
+    now: () => 1_700_000_000_000,
+  })
+  await manual.initialize()
+  assert.equal(await env.memoryFs.exists(`${stagingDirectory}/song.flac`), true)
 })
 
 test('startup does not block on an external provider scan', async() => {
@@ -1108,6 +1187,45 @@ test('online cache reservation is atomic across concurrent same-key and capacity
   assert.equal(rightPlan, null)
 })
 
+test('online cache commit and reserve cannot jointly exceed the configured limit', async() => {
+  const env = createEnvironment({ getLimitBytes: () => 100 })
+  await env.cache.initialize()
+  const first = await env.cache.reserveWrite({ identity: identity('flac', 'a'), extension: 'flac', expectedSize: 60 })
+  const second = await env.cache.reserveWrite({ identity: identity('flac', 'b'), extension: 'flac', expectedSize: 40 })
+  assert.ok(first)
+  assert.ok(second)
+  env.memoryFs.putBytes(first.finalPath, bytes(60))
+
+  const originalStat = env.memoryFs.stat.bind(env.memoryFs)
+  let releaseCommit
+  let commitWaiting = false
+  env.memoryFs.stat = async(path) => {
+    if (path === first.finalPath && !commitWaiting) {
+      commitWaiting = true
+      await new Promise(resolve => { releaseCommit = resolve })
+    }
+    return await originalStat(path)
+  }
+
+  const committing = env.cache.commitWrite(first.key, 60)
+  await tick()
+  assert.equal(commitWaiting, true)
+  let thirdSettled = false
+  const third = env.cache.reserveWrite({ identity: identity('flac', 'c'), extension: 'flac', expectedSize: 60 })
+    .then((value) => {
+      thirdSettled = true
+      return value
+    })
+  await tick()
+  assert.equal(thirdSettled, false)
+  releaseCommit()
+  const [committed, thirdPlan] = await Promise.all([committing, third])
+  assert.ok(committed)
+  const usage = await env.cache.getUsage()
+  assert.ok(usage.usedBytes + usage.reservedBytes <= 100)
+  if (!thirdPlan) assert.equal(usage.usedBytes + usage.reservedBytes, 100)
+})
+
 test('online cache startup removes partial and orphan files and repairs system-cleared entries', async() => {
   const env = createEnvironment({ getLimitBytes: () => 1024 })
   await env.cache.initialize()
@@ -1211,6 +1329,36 @@ test('canonical-key coordination makes remote playback wait for an active manual
   const result = await playback
   assert.equal(result.type, 'remote')
   result.lease.release()
+})
+
+test('remote playback claims are strict single-flight with explicit replacement handoff', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true }, getLimitBytes: () => 1024 * 1024 })
+  await env.repository.initialize()
+  const original = await env.repository.resolvePlayback(song('44'), 'flac', 'https://example.test/original.flac')
+  assert.equal(original.type, 'remote')
+  assert.equal(env.coordinator.tryAcquireRemote('kw:44:flac'), null)
+
+  let independentResolved = false
+  const independent = env.repository.resolvePlayback(song('44'), 'flac', 'https://example.test/other.flac')
+  independent.then(() => { independentResolved = true })
+  await tick()
+  assert.equal(independentResolved, false)
+
+  const replacement = await env.repository.resolvePlayback(
+    song('44'),
+    'flac',
+    'https://example.test/replacement.flac',
+    original.lease,
+  )
+  assert.equal(replacement.type, 'remote')
+  replacement.lease.release()
+  await tick()
+  assert.equal(independentResolved, false)
+
+  original.lease.release()
+  const resolved = await independent
+  assert.equal(resolved.type, 'remote')
+  resolved.lease.release()
 })
 
 test('cloud scan capability is explicitly disabled and defaults to unknown', async() => {

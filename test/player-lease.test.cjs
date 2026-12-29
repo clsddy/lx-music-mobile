@@ -156,8 +156,11 @@ test('player keeps the active media lease until replacement succeeds and restore
   first.resource.resolve(true)
   await tick()
   assert.equal(releases.includes('first'), false)
+  first.lease.remoteKey = 'kw:song:flac'
+  first.lease.remoteToken = 1
 
   const failed = await startReplacement('failed')
+  assert.equal(harness.urlCalls.at(-1).replacingRemoteLease, first.lease)
   assert.equal(releases.includes('first'), false)
   failed.resource.resolve(false)
   await tick()

@@ -382,7 +382,8 @@ const runDownloadMusicToLocalLocked = async(
     }
     if (promotedCacheKey) await onlineCache.remove(promotedCacheKey).catch(() => false)
     finalLease = await manual.acquireEntryLease(entry.id)
-    const finalPath = finalLease?.filePath ?? staging.audioFileName
+    if (!finalLease) throw new Error(global.i18n.t('setting_download_external_unavailable'))
+    const finalPath = finalLease.filePath
 
     if (Platform.OS === 'android') {
       await scanMusicDownloadFile(finalPath)
