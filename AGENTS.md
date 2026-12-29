@@ -20,6 +20,7 @@
 
 - 不自动 push 分支，不自动创建或覆盖 tag。验证通过后由维护者手动推送。
 - 平台标签隔离：Android 为 `v*`，iOS 为 `ios-v*`，未来 macOS 为 `macos-v*`。
+- iOS 当前正式分发方式为无签名侧载：Release 只发布 `ios-vX.Y.Z` 下的 `lx-music-mobile-vX.Y.Z-ios-unsigned.ipa`，由用户自行签名安装；签名构建仅作可选内部产物，不进入正式 Release。签名与无签名构建统一使用 bundle ID `cn.toside.music.mobile`。
 - 新版本号必须单调递增，禁止复用已有 tag，也不要覆盖已发布的 Release 资产。
 - 发布前必须确认对应平台的 Release 和更新清单都已就绪。旧安装包仍会读取兼容期 feed，退役前必须保留可升级路径。
 - 普通 CI 默认只读；只有发布任务可按需获得 `contents: write`。

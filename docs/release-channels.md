@@ -33,17 +33,16 @@
 4. 旧安装包不会因正式仓库改名而自动切换更新地址；如需自动迁移，必须在旧渠道发布桥接版本，否则保留手动升级路径。
 5. 保留旧远端为只读归档；确认旧客户端有升级路径后再退役兼容 ref。
 
-## iOS distribution gate
+## iOS distribution (decided)
 
-仓库目前能产出无签名 IPA；签名 IPA 只作为 Actions artifact。发布前还需明确选择：
+当前正式分发方式：**无签名侧载**。
 
-- 无签名 IPA / 用户自行签名侧载
-- ad-hoc 签名（设备 UDID 受控）
-- App Store / TestFlight
+- `ios-vX.Y.Z` 的 GitHub Release 只发布无签名 IPA：`lx-music-mobile-vX.Y.Z-ios-unsigned.ipa`，由用户自行签名并安装；当前不把 App Store、TestFlight 或 ad-hoc 作为官方分发渠道。
+- 无签名构建与可选签名构建统一使用 `PRODUCT_BUNDLE_IDENTIFIER=cn.toside.music.mobile`。不能让两种构建使用不同 bundle ID，否则更新检查、发布页匹配和覆盖安装行为会不一致。
+- `ios-ipa.yml` 中带 Secrets 的签名构建只作为可选 Actions artifact，不进入正式 Release；`publish-ios-ipa` 只上传无签名 IPA。
+- 若未来改为 ad-hoc、TestFlight 或 App Store，先更新本节、`AGENTS.md` 与工作流的签名、权限和发布配置，再启用对应路径。
 
-无论选择哪一种，bundle ID 都必须在仓库配置中固定。不能让签名构建和未签名构建使用不同 bundle ID，否则更新渠道匹配和安装覆盖行为会不一致。
-
-macOS 同样需要在工程落地前决定 Developer ID 签名、公证和分发方式。
+macOS 仍需在工程落地前决定 Developer ID 签名、公证和分发方式。
 
 ## Release checklist
 
@@ -52,5 +51,6 @@ macOS 同样需要在工程落地前决定 Developer ID 签名、公证和分发
 - [ ] `package.json` 版本、更新清单和变更日志一致
 - [ ] 目标 tag 在远端尚不存在
 - [ ] 平台 Release 资产已全部上传并通过校验
+- [ ] iOS 正式 Release 只包含无签名 IPA（当前无签名侧载策略）
 - [ ] 兼容 feed 不会指向不存在或不完整的 Release
 - [ ] 维护者手动 push 分支和 tag
