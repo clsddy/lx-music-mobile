@@ -5,13 +5,16 @@ on:
     branches:
       - beta
 
+permissions:
+  contents: read
+
 jobs:
   Android:
     name: Android
     runs-on: ubuntu-latest
     steps:
       - name: Check out git repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Env
         uses: ./.github/actions/setup

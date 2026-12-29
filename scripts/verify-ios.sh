@@ -28,8 +28,8 @@ if ! command -v xcodebuild >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ ! -f "$ROOT/ios/LxMusicMobile.xcworkspace/contents.xcworkspacedata" ]]; then
-  echo "iOS workspace is not initialized in this branch. Run verify:ios from the ios branch." >&2
+if [[ ! -f "$ROOT/ios/Podfile" ]]; then
+  echo "ios/Podfile is missing in this branch." >&2
   exit 1
 fi
 
@@ -46,6 +46,11 @@ POD_BIN="$(find_pod)" || {
 export NO_FLIPPER=1
 cd "$ROOT/ios"
 "$POD_BIN" install
+
+if [[ ! -f "$ROOT/ios/LxMusicMobile.xcworkspace/contents.xcworkspacedata" ]]; then
+  echo "pod install did not create ios/LxMusicMobile.xcworkspace." >&2
+  exit 1
+fi
 
 cd "$ROOT"
 PACKAGE_VERSION="$(node -p "require('./package.json').version")"

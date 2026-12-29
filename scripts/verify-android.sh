@@ -29,5 +29,21 @@ if [[ -z "${ANDROID_HOME:-}" ]]; then
   exit 1
 fi
 
+GRADLE_ARGS=(assembleDebug --console=plain)
+if [[ ! -f "$ROOT/android/keystore.properties" ]]; then
+  if [[ ! -f "$ROOT/android/app/debug.keystore" ]]; then
+    echo "android/app/debug.keystore is missing; cannot run the debug verification build." >&2
+    exit 1
+  fi
+  # Gradle evaluates the release signing config for every task. Use the checked-in
+  # debug key for this debug-only build when no local release keystore is present.
+  GRADLE_ARGS+=(
+    -PMYAPP_UPLOAD_STORE_FILE=debug.keystore
+    -PMYAPP_UPLOAD_STORE_PASSWORD=android
+    -PMYAPP_UPLOAD_KEY_ALIAS=androiddebugkey
+    -PMYAPP_UPLOAD_KEY_PASSWORD=android
+  )
+fi
+
 cd "$ROOT/android"
-./gradlew assembleDebug --console=plain
+./gradlew "${GRADLE_ARGS[@]}"

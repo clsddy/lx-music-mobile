@@ -4,11 +4,13 @@
 
 | Channel | Package ID | New update branch | Release tag | Compatibility note |
 | --- | --- | --- | --- | --- |
-| `standard` | `cn.toside.music.mobile` | `main` | `v*` on Android, `ios-v*` on iOS | 旧 Android 安装包仍可能读取 `master` |
-| `luna` | `com.luna.music` | `xiaomi` | `v*-xiaomi-luna` | 现有小米后屏通道，未完成迁移前保留 |
-| `kuwo` | `cn.kuwo.player` | `xiaomi` | `v*-xiaomi-kuwo` | 现有小米后屏通道，未完成迁移前保留 |
+| `standard` | `cn.toside.music.mobile` | `main` | `v*` on Android, `ios-v*` on iOS | 旧 Q-1515 / Pride-lee 安装包仍读取各自 fork 的 `master` |
+| `luna` | `com.luna.music` | `xiaomi` | `v*-xiaomi-luna` | 旧安装包读取旧 fork 的 `xiaomi`；新仓库尚未迁移该分支 |
+| `kuwo` | `cn.kuwo.player` | `xiaomi` | `v*-xiaomi-kuwo` | 同上，新仓库准备好 `xiaomi` feed 前不要分发新构建 |
 
 `src/utils/version.js` 按实际包名查找渠道。修改仓库、包名或分支前，必须先确认真实安装包会请求哪个 URL。
+
+本地 `master` 是旧 Q-1515 快照，`origin/master` 是上游 v1.9.4 的起点，都不是 `clsddy/lx-music-mobile` 的发布 feed。新构建只读取上表中的新分支。
 
 ## Update feed risks
 
@@ -27,8 +29,9 @@
 
 1. 核对所有现有包名、bundle ID、签名身份、更新分支、tag 和 Release 资产。
 2. 把仓库历史、本地分支、平台 tag、Release 资产说明和 Actions secrets 迁移到正式仓库。
-3. 在正式仓库提供兼容 feed，再让新构建切换到新分支名和平台清单。
-4. 保留旧远端为只读归档；确认旧客户端有升级路径后再退役兼容 ref。
+3. 先推送带正确 `publish/version.json` 的 `main` 和 `ios`；`luna`、`kuwo` 继续由旧渠道维护，直到新仓库建立 `xiaomi` 兼容分支和 feed。
+4. 旧安装包不会因正式仓库改名而自动切换更新地址；如需自动迁移，必须在旧渠道发布桥接版本，否则保留手动升级路径。
+5. 保留旧远端为只读归档；确认旧客户端有升级路径后再退役兼容 ref。
 
 ## iOS distribution gate
 
