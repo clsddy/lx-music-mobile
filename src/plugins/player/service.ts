@@ -1,19 +1,21 @@
 /* eslint-disable @typescript-eslint/no-misused-promises */
 import TrackPlayer, { Event as TPEvent } from 'react-native-track-player'
 import { Platform } from 'react-native'
+import BackgroundTimer from 'react-native-background-timer'
 import { pause, play, playNext, playPrev } from '@/core/player/player'
 import { markTimeoutExitInteraction } from '@/core/player/timeoutExit'
 import { initUnifiedPlayerController } from './controller'
 import { exitApp } from '@/core/common'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
+import { setVolume } from '@/plugins/player/utils'
 
 let isInitialized = false
 let shouldResumeAfterDuck = false
-let duckRecoveryTimeouts: Array<ReturnType<typeof setTimeout>> = []
+let duckRecoveryTimeouts: number[] = []
 
 const clearDuckRecoveryTimeouts = () => {
-  for (const timeout of duckRecoveryTimeouts) clearTimeout(timeout)
+  for (const timeout of duckRecoveryTimeouts) BackgroundTimer.clearTimeout(timeout)
   duckRecoveryTimeouts = []
 }
 
@@ -21,11 +23,11 @@ const restoreConfiguredVolume = () => {
   clearDuckRecoveryTimeouts()
 
   const applyVolume = () => {
-    void TrackPlayer.setVolume(settingState.setting['player.volume']).catch(() => {})
+    void setVolume(settingState.setting['player.volume']).catch(() => {})
   }
 
   applyVolume()
-  duckRecoveryTimeouts = [250, 1000].map(delay => setTimeout(applyVolume, delay))
+  duckRecoveryTimeouts = [250, 1000].map(delay => BackgroundTimer.setTimeout(applyVolume, delay))
 }
 
 const registerPlaybackService = async() => {

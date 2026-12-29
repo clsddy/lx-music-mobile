@@ -49,6 +49,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check sound effect DSP profile
+        run: npm run lint:sound-effect-dsp
+
+      - name: Test iOS platform compatibility
+        run: npm run test:platform
+
       - name: Install CocoaPods dependencies
         shell: bash
         run: |

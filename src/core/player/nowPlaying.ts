@@ -1,11 +1,15 @@
 import { getPosition, updateMetaData } from '@/plugins/player'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
-import { pauseNowPlaying, playNowPlaying, stopNowPlaying } from '@/utils/nativeModules/nowPlaying'
+import { clearNowPlayingInfo, pauseNowPlaying, playNowPlaying } from '@/utils/nativeModules/nowPlaying'
 
 const getElapsedTime = async() => getPosition().catch(() => playerState.progress.nowPlayTime)
 
 export const syncNowPlayingState = async(type: 'play' | 'pause' | 'stop') => {
+  if (!playerState.playMusicInfo.musicInfo) {
+    if (type == 'stop') await clearNowPlayingInfo().catch(() => {})
+    return
+  }
   const elapsedTime = type == 'stop' ? 0 : await getElapsedTime()
 
   if (type == 'play') {
@@ -24,10 +28,7 @@ export const syncNowPlayingState = async(type: 'play' | 'pause' | 'stop') => {
     return
   }
 
-  await stopNowPlaying({
-    elapsedTime,
-    playbackRate: 0,
-  }).catch(() => {})
+  await clearNowPlayingInfo().catch(() => {})
 }
 
 export const syncNowPlayingMetadata = (force = false) => {

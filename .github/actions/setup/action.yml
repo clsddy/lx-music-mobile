@@ -54,3 +54,11 @@ runs:
     - name: Test updater state and native integration
       shell: bash
       run: npm run test:updater
+
+    - name: Test iOS platform compatibility
+      shell: bash
+      run: npm run test:platform
+
+    - name: Check sound effect DSP profile
+      shell: bash
+      run: npm run lint:sound-effect-dsp

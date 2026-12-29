@@ -10,6 +10,7 @@ import releaseChannels from '../../release-channels.json'
 const FORK_OWNER = 'clsddy'
 const FORK_REPO = name
 const releaseAssets = new Map()
+const getReleaseTagPrefix = () => Platform.OS == 'ios' ? 'ios-v' : 'v'
 
 const getUpdateChannel = () => {
   const channel = Object.values(releaseChannels).find(channel => channel.applicationId == APP_PACKAGE_NAME)
@@ -23,7 +24,7 @@ const getApkDownloadUrl = (version, abi, releaseSuffix) => {
 
 export const getReleasePageUrl = (version) => {
   const { releaseSuffix } = getUpdateChannel()
-  return `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases/tag/v${encodeURIComponent(version + releaseSuffix)}`
+  return `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases/tag/${getReleaseTagPrefix()}${encodeURIComponent(version + releaseSuffix)}`
 }
 
 const getRelease = async(version, releaseSuffix) => {
@@ -38,7 +39,7 @@ const getRelease = async(version, releaseSuffix) => {
 export const isInternalUpdateSupported = Platform.OS == 'android'
 // iOS 无法安装 APK，只跳转到本 fork 的发布页
 export const openReleasePage = async(version) => Linking.openURL(version
-  ? `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases/tag/v${encodeURIComponent(version)}`
+  ? `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases/tag/${getReleaseTagPrefix()}${encodeURIComponent(version)}`
   : `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases`)
 
 const abis = [

@@ -178,6 +178,7 @@ export const initUnifiedPlayerController = () => {
         global.app_event.playerEmptied()
         clearDelayNextTimeout()
         clearLoadingTimeout()
+        if (global.lx.isPlayedStop) void handleExitApp('Timeout Exit')
         break
     }
   })

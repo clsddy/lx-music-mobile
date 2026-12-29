@@ -1080,9 +1080,12 @@ const validatePatchedDependencies = () => {
       if (swift.includes(identifier)) errors.push(`RNTrackPlayer.swift still contains ${identifier}`)
     }
     const requiredSwiftPatterns = [
+      ['lifecycle notification definition', /private let lxTrackPlayerLifecycleNotification = Notification\.Name\("LXTrackPlayerLifecycle"\)/],
+      ['lifecycle state mapper', /private func lifecycleStateName\(_ state: AVPlayerWrapperState\) -> String \{/],
+      ['lifecycle event helper', /private func postLifecycleEvent\(_ event: String, state: AVPlayerWrapperState\? = nil, position: Double\? = nil, rate: Float\? = nil, extra: \[String: Any\] = \[:\]\) \{[\s\S]*?NotificationCenter\.default\.post\(name: lxTrackPlayerLifecycleNotification/],
       ['sound effect reload handler', /@objc private func handleSoundEffectConfigChanged\(_ notification: Notification\) \{\s+let nextConfig = LXSoundEffectConfiguration\.fromUserInfo\(notification\.userInfo\)[\s\S]*?refreshSoundEffectAudioMix\(\)/],
       ['sound effect notification observer', /selector: #selector\(handleSoundEffectConfigChanged\),\s+name: lxSoundEffectConfigNotification/],
-      ['state change audio mix refresh', /func handleAudioPlayerStateChange\(state: AVPlayerWrapperState\) \{\s+refreshSoundEffectAudioMixOnMainThread\(\)\s+sendEvent/],
+      ['state change audio mix and lifecycle refresh', /func handleAudioPlayerStateChange\(state: AVPlayerWrapperState\) \{\s+refreshSoundEffectAudioMixOnMainThread\(\)\s+sendEvent[\s\S]*?postLifecycleEvent\("state", state: state\)/],
       ['queue change audio mix refresh', /func handleAudioPlayerQueueIndexChange\(previousIndex: Int\?, nextIndex: Int\?\) \{\s+refreshSoundEffectAudioMixOnMainThread\(\)\s+var dictionary/],
       ['single remote command owner', /player\.remoteCommands = \[\]/],
     ]

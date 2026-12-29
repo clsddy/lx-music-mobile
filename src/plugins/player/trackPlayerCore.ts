@@ -5,9 +5,11 @@ import settingState from '@/store/setting/state'
 import playerState from '@/store/player/state'
 import { seekToTime } from './seek'
 import { getCarLyricMetadata, getFullLyric } from './carLyric'
+import { getNativeFlacDuration, isNativeFlacActive } from './nativeFlac'
 import { clearNowPlayingInfo, updateNowPlayingInfo } from '@/utils/nativeModules/nowPlaying'
 
 const list: LX.Player.Track[] = []
+let metadataRevision = 0
 
 const defaultUserAgent = 'Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36'
 const httpRxp = /^(https?:\/\/.+|\/.+)/
@@ -126,6 +128,9 @@ export const applyCurrentVolume = async() => {
 }
 
 export const getTrackDuration = async() => {
+  if (Platform.OS == 'ios' && isNativeFlacActive()) {
+    return getNativeFlacDuration()
+  }
   if (Platform.OS == 'ios' && typeof NativeTrackPlayerModule?.getDuration == 'function') {
     return NativeTrackPlayerModule.getDuration()
   }
@@ -138,7 +143,7 @@ export const clearTracks = () => {
   trackPlayerState.prevDuration = -1
 }
 
-export const updateCurrentTrackMetadata = async(metadata: {
+interface TrackMetadata {
   title?: string
   artist?: string
   album?: string
@@ -149,11 +154,15 @@ export const updateCurrentTrackMetadata = async(metadata: {
   lyric?: string
   ucarLyricWhole?: string
   ucarLyricLine?: string
-}) => {
+}
+
+const updateCurrentTrackMetadataNow = async(metadata: TrackMetadata, revision: number) => {
   const currentTrackIndex = await TrackPlayer.getCurrentTrack().catch(() => null)
+  if (revision != metadataRevision) return
   if (currentTrackIndex != null && currentTrackIndex > -1) {
     await TrackPlayer.updateMetadataForTrack(currentTrackIndex, metadata).catch(() => {})
   }
+  if (revision != metadataRevision) return
   if (Platform.OS == 'ios') {
     const nowPlayingMetadata: Parameters<typeof updateNowPlayingInfo>[0] = {
       ...metadata,
@@ -166,6 +175,11 @@ export const updateCurrentTrackMetadata = async(metadata: {
   }
 }
 
+export const updateCurrentTrackMetadata = async(metadata: TrackMetadata) => {
+  const revision = ++metadataRevision
+  await updateCurrentTrackMetadataNow(metadata, revision)
+}
+
 export const ensureCurrentTrackMetadata = (metadata: {
   title?: string
   artist?: string
@@ -176,12 +190,14 @@ export const ensureCurrentTrackMetadata = (metadata: {
   playbackRate?: number
   lyric?: string
 }) => {
+  const revision = ++metadataRevision
   void (async() => {
     const targetMetadata = Platform.OS == 'ios' ? formatIOSNowPlayingMetadata(metadata) : metadata
     const delays = Platform.OS == 'ios' ? [0, 160, 420, 900] : [0]
     for (const delay of delays) {
       if (delay) await wait(delay)
-      await updateCurrentTrackMetadata(targetMetadata)
+      if (revision != metadataRevision) return
+      await updateCurrentTrackMetadataNow(targetMetadata, revision)
     }
   })()
 }
@@ -246,7 +262,8 @@ export const loadTrackPlayerResource = async(musicInfo: LX.Player.PlayMusic, url
 
   if (queue.length > tracks.length) {
     const removeCount = queue.length - tracks.length
-    void TrackPlayer.remove(Array(removeCount).fill(null).map((_, i) => i)).then(() => list.splice(0, list.length - removeCount))
+    void TrackPlayer.remove(Array(removeCount).fill(null).map((_, i) => i))
+      .then(() => list.splice(0, list.length - tracks.length))
   }
   return track
 }

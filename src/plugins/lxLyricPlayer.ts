@@ -262,9 +262,10 @@ export default class LxLyricPlayer {
   }
 
   setPlaybackRate(rate: number) {
+    const currentTime = this.currentTime()
     this._rate = rate
     if (!this.lines.length || !this.isPlay) return
-    this.play(this.currentTime())
+    this.play(currentTime)
   }
 
   setLyric(lyric: string, extendedLyrics: string[] = []) {

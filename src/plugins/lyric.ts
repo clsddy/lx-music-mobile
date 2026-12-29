@@ -19,6 +19,7 @@ const lrcTools = {
   playHooks: [] as PlayHook[],
   setLyricHooks: [] as SetLyricHook[],
   isPlay: false,
+  playbackRate: 1,
   isShowTranslation: false,
   isShowRoma: false,
   lyricText: '',
@@ -79,8 +80,13 @@ const lrcTools = {
     if (this.isShowTranslation && this.translationText) extendedLyrics.push(this.translationText)
     if (this.isShowRoma && this.romaText) extendedLyrics.push(this.romaText)
     this.useLxPlayer = lxLyricTextRxp.test(this.lyricText)
-    if (this.useLxPlayer) this.lxLrc!.setLyric(this.lyricText, extendedLyrics)
-    else this.lrc!.setLyric(this.lyricText, extendedLyrics)
+    if (this.useLxPlayer) {
+      this.lxLrc!.setPlaybackRate(this.playbackRate)
+      this.lxLrc!.setLyric(this.lyricText, extendedLyrics)
+    } else {
+      this.lrc!.setPlaybackRate(this.playbackRate)
+      this.lrc!.setLyric(this.lyricText, extendedLyrics)
+    }
   },
 }
 
@@ -97,6 +103,7 @@ export const setLyric = (lyric: string, translation?: string, romalrc?: string) 
   lrcTools.setLyric()
 }
 export const setPlaybackRate = (playbackRate: number) => {
+  lrcTools.playbackRate = playbackRate
   if (lrcTools.useLxPlayer) lrcTools.lxLrc!.setPlaybackRate(playbackRate)
   else lrcTools.lrc!.setPlaybackRate(playbackRate)
 }

@@ -350,6 +350,10 @@ test('playlist creation and metadata refresh carry car lyrics through cover/titl
     '@/store/setting/state': h.settings,
     '@/store/player/state': h.player,
     './seek': seek,
+    './nativeFlac': {
+      getNativeFlacDuration: async() => 0,
+      isNativeFlacActive: () => false,
+    },
     './carLyric': h.api,
     '@/utils/nativeModules/nowPlaying': {
       async clearNowPlayingInfo() {},

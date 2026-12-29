@@ -216,7 +216,8 @@ export const setStop = async() => {
     return stopNativeFlacPlayback()
   }
   await TrackPlayer.stop()
-  if (Platform.OS != 'ios' && !isEmpty()) await TrackPlayer.skipToNext()
+  if (Platform.OS == 'ios') global.lx.playerTrackId = ''
+  else if (!isEmpty()) await TrackPlayer.skipToNext()
 }
 export const setLoop = async(loop: boolean) => TrackPlayer.setRepeatMode(loop ? RepeatMode.Off : RepeatMode.Track)
 

@@ -224,7 +224,7 @@ class UserApiFallbackRuntime {
         },
         md5: (str: string) => {
           if (typeof str != 'string') throw new Error('param required a string')
-          return stringMd5(encodeURIComponent(str))
+          return stringMd5(str)
         },
       },
       buffer: {

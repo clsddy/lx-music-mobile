@@ -18,6 +18,7 @@ async function loadUpdater(applicationId, options = {}) {
   const availabilityChecks = []
   const removed = []
   const pending = []
+  const openedUrls = []
   const channel = Object.values(channels).find(item => item.applicationId === applicationId)
   const metadata = { version, desc: 'Release notes', history: [] }
   const release = {
@@ -86,7 +87,10 @@ async function loadUpdater(applicationId, options = {}) {
     },
     '@/config/constant': { APP_PROVIDER_NAME: `${applicationId}.provider` },
     // version.js 合并 iOS 适配后通过 Platform / Linking 处理非 Android 平台
-    'react-native': { Platform: { OS: 'android' }, Linking: { async openURL() {} } },
+    'react-native': {
+      Platform: { OS: options.platform ?? 'android' },
+      Linking: { async openURL(url) { openedUrls.push(url) } },
+    },
   }
   const context = vm.createContext({ console })
   const updater = new vm.SourceTextModule(source, { context })
@@ -98,7 +102,7 @@ async function loadUpdater(applicationId, options = {}) {
     }, { context })
   })
   await updater.evaluate()
-  return { api: updater.namespace, requests, downloads, installs, stoppedJobs, availabilityChecks, removed, pending }
+  return { api: updater.namespace, requests, downloads, installs, stoppedJobs, availabilityChecks, removed, pending, openedUrls }
 }
 
 for (const [name, channel] of Object.entries(channels)) {
@@ -346,6 +350,12 @@ test('package metadata and manual release workflow guards stay consistent', () =
   assert.match(iosWorkflow, /tags:\s*\n\s*- 'ios-v\*'/)
   assert.match(iosWorkflow, /startsWith\(github\.ref, 'refs\/tags\/ios-v'\)/)
   assert.match(iosWorkflow, /tag_name: \$\{\{ github\.ref_name \}\}/)
+  assert.match(iosWorkflow, /npm run lint:sound-effect-dsp/)
+  assert.match(iosWorkflow, /npm run test:platform/)
+
+  const setupAction = fs.readFileSync(path.join(__dirname, '../.github/actions/setup/action.yml'), 'utf8')
+  assert.match(setupAction, /npm run test:platform/)
+  assert.match(setupAction, /npm run lint:sound-effect-dsp/)
 
   const xiaomiWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release-xiaomi.yml'), 'utf8')
   assert.doesNotMatch(xiaomiWorkflow, /if: github\.ref == 'refs\/heads\/xiaomi'/)
@@ -356,4 +366,15 @@ test('package metadata and manual release workflow guards stay consistent', () =
     const workflow = fs.readFileSync(path.join(__dirname, `../.github/workflows/${name}`), 'utf8')
     assert.doesNotMatch(workflow, /github\.event_name == '(push|schedule)'/)
   }
+})
+
+test('iOS release links use the ios-v tag namespace', async() => {
+  const updater = await loadUpdater(channels.standard.applicationId, { platform: 'ios' })
+  assert.equal(updater.api.isInternalUpdateSupported, false)
+  assert.equal(updater.api.getReleasePageUrl(version),
+    `https://github.com/clsddy/${repo}/releases/tag/ios-v${version}`)
+  await updater.api.openReleasePage(version)
+  assert.deepEqual(updater.openedUrls, [
+    `https://github.com/clsddy/${repo}/releases/tag/ios-v${version}`,
+  ])
 })

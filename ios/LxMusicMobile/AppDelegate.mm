@@ -648,16 +648,26 @@ static void LXSetNowPlayingArtwork(NSString *artworkPath) {
   if ([artworkPath hasPrefix:@"http://"] || [artworkPath hasPrefix:@"https://"]) {
     NSURL *url = [NSURL URLWithString:artworkPath];
     if (url == nil) return;
-    LXNowPlayingArtworkTask = [[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
-      if (error != nil || data.length == 0) return;
-      UIImage *image = [UIImage imageWithData:data];
-      setArtwork(image);
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (LXNowPlayingArtworkRequestId == requestId) LXNowPlayingArtworkTask = nil;
+        if (error != nil || data.length == 0) return;
+        UIImage *image = [UIImage imageWithData:data];
+        setArtwork(image);
+      });
     }];
-    [LXNowPlayingArtworkTask resume];
+    LXNowPlayingArtworkTask = task;
+    [task resume];
     return;
   }
 
-  UIImage *image = [UIImage imageWithContentsOfFile:artworkPath];
+  NSString *localPath = artworkPath;
+  if ([localPath hasPrefix:@"file://"]) {
+    NSURL *fileURL = [NSURL URLWithString:localPath];
+    if (fileURL.isFileURL) localPath = fileURL.path;
+  }
+  if (localPath.length == 0) return;
+  UIImage *image = [UIImage imageWithContentsOfFile:localPath];
   setArtwork(image);
 }
 
@@ -711,7 +721,7 @@ static void LXHandleTrackPlayerLifecycleNotification(NSNotification *notificatio
   NSString *event = [userInfo[@"event"] isKindOfClass:[NSString class]] ? userInfo[@"event"] : @"";
   NSNumber *position = [userInfo[@"position"] isKindOfClass:[NSNumber class]] ? userInfo[@"position"] : nil;
 
-  if ([event isEqualToString:@"destroy"] || [event isEqualToString:@"reset"]) {
+  if ([event isEqualToString:@"destroy"] || [event isEqualToString:@"reset"] || [event isEqualToString:@"stop"]) {
     LXClearNowPlayingInfo();
     return;
   }
@@ -3245,7 +3255,7 @@ RCT_EXPORT_MODULE();
     while (!self.stopRequested) {
       [self applyPendingSeekIfNeeded];
       if (!FLAC__stream_decoder_process_single(self.decoder)) {
-        if (self.streamError == nil) {
+        if (!self.stopRequested && self.streamError == nil) {
           self.streamError = LXError(@"streaming_flac_decode", @"FLAC decoder failed during processing");
           [self emitErrorMessage:self.streamError.localizedDescription];
         }

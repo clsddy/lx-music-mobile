@@ -44,6 +44,15 @@ let currentTrackId = ''
 let currentState: NativeFlacState = 'idle'
 let currentMode: 'none' | 'stream' = 'none'
 let currentPlaybackContext: NativeFlacPlaybackContext | null = null
+const unavailableStreamUrls = new Set<string>()
+
+const markStreamUnavailable = (url: string) => {
+  if (unavailableStreamUrls.size >= 64) {
+    const oldest = unavailableStreamUrls.values().next().value
+    if (oldest) unavailableStreamUrls.delete(oldest)
+  }
+  unavailableStreamUrls.add(url)
+}
 
 const clearCurrentContext = (nextState: NativeFlacState) => {
   currentTrackId = ''
@@ -57,8 +66,8 @@ const isRemoteUrl = (url: string) => /^https?:\/\//i.test(url)
 
 export const isNativeFlacPlayerAvailable = () => Platform.OS == 'ios' && isStreamingFlacSupported
 
-export const shouldUseNativeFlacPlayer = async(musicInfo: LX.Player.PlayMusic, _url: string, quality?: LX.Quality | null) => {
-  if (!isNativeFlacPlayerAvailable()) return false
+export const shouldUseNativeFlacPlayer = async(musicInfo: LX.Player.PlayMusic, url: string, quality?: LX.Quality | null) => {
+  if (!isNativeFlacPlayerAvailable() || unavailableStreamUrls.has(url)) return false
 
   if (quality != null) return preferredPreciseQualities.has(quality)
   return getMusicInfo(musicInfo).source != 'local' && preferredPreciseQualities.has(settingState.setting['player.playQuality'])
@@ -97,9 +106,8 @@ export const startNativeFlacPlayback = async(musicInfo: LX.Player.PlayMusic, url
         trackId: nextTrackId,
       }
     } catch (err) {
-      currentTrackId = ''
-      currentMode = 'none'
-      currentState = 'idle'
+      markStreamUnavailable(url)
+      clearCurrentContext('idle')
       throw err
     }
   }
@@ -249,6 +257,7 @@ export const onNativeFlacPlayerEvent = (listener: (event: NativeFlacEvent) => vo
         })
         break
       case 'error':
+        if (currentPlaybackContext) markStreamUnavailable(currentPlaybackContext.url)
         currentState = 'paused'
         listener({
           type: 'error',

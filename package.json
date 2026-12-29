@@ -8,6 +8,7 @@
     "test:download": "node --test test/download.test.cjs",
     "test:media-controls": "node --test test/media-controls.test.cjs",
     "test:updater": "node --test test/version-state.test.cjs",
+    "test:platform": "node --test test/platform-ios.test.cjs test/merge-regressions.test.cjs",
     "test:car-lyrics-native": "node --test test/car-lyrics-native.test.cjs",
     "test:release-channels": "node --experimental-vm-modules --test test/version-channels.test.cjs",
     "dev": "react-native run-android --active-arch-only",

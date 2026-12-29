@@ -58,7 +58,6 @@ export default () => {
   const handleStop = () => {
     void syncNowPlayingState('stop')
     buttons.play = false
-    setButtons()
   }
   // const handleStop = () => {
   //   // if (playerState.playMusicInfo.musicInfo != null) return

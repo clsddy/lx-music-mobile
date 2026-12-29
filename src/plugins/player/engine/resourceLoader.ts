@@ -35,7 +35,8 @@ export const loadPlaybackResource = async({
   const currentTrackIndex = await TrackPlayer.getCurrentTrack()
   const shouldAutoStart = resolveShouldAutoStart(currentTrackIndex)
 
-  if (Platform.OS == 'ios' && await shouldUseNativeFlacPlayer(musicInfo, url, quality)) {
+  const useNativeFlac = Platform.OS == 'ios' && await shouldUseNativeFlacPlayer(musicInfo, url, quality)
+  if (useNativeFlac) {
     global.lx.playerStatus.ignoreTrackPlayerLifecycle = true
     try {
       await TrackPlayer.reset().catch(async() => {
@@ -55,12 +56,14 @@ export const loadPlaybackResource = async({
         lyric: getCurrentFullLyric(mInfo.id),
       })
       return
+    } catch (error) {
+      global.lx.playerTrackId = ''
+      await resetNativeFlacPlayback().catch(() => {})
+      console.warn('Native FLAC playback failed, falling back to TrackPlayer', error)
     } finally {
       global.lx.playerStatus.ignoreTrackPlayerLifecycle = false
     }
-  }
-
-  if (Platform.OS == 'ios') {
+  } else if (Platform.OS == 'ios') {
     await resetNativeFlacPlayback().catch(() => {})
   }
 

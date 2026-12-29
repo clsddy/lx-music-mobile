@@ -40,9 +40,15 @@ const audioMimeTypeMap: Record<string, string> = {
   aac: 'audio/aac',
 }
 
-const normalizePath = (path: string) => path.startsWith('file://')
-  ? decodeURIComponent(path.replace(/^file:\/\//, ''))
-  : decodeURIComponent(path)
+const normalizePath = (path: string) => {
+  if (!path.startsWith('file://')) return path
+  const filePath = path.slice('file://'.length)
+  try {
+    return decodeURIComponent(filePath)
+  } catch {
+    return filePath
+  }
+}
 
 const getName = (path: string) => {
   const normalizedPath = normalizePath(path)

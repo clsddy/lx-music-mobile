@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import {
   hideDesktopLyricView,
   showDesktopLyricView,
@@ -95,6 +96,8 @@ export const onDesktopLyricPositionChange = onPositionChange
 
 
 export const showRemoteLyric = async(isSend: boolean) => {
+  // iOS 的蓝牙歌词由 Now Playing 元数据驱动，不使用 Android 的桌面歌词文本事件。
+  if (Platform.OS == 'ios') return
   await setSendLyricTextEvent(isSend)
   if (isSend) {
     let { lyric: lrc, tlrc, rlrc } = getLyricPayload(playerState.musicInfo)
