@@ -39,6 +39,7 @@
   "deep_link__handle_error_tip": "Call failed: {message}",
   "deep_link_file_js_confirm_tip": "Are you sure you want to import the \"{name}\" Music API?",
   "deep_link_file_lxmc_confirm_tip": "Are you sure you want to import the \"{name}\" list file?",
+  "discover_songlist": "Playlists",
   "delete": "Remove",
   "dialog_cancel": "No",
   "dialog_confirm": "OK",

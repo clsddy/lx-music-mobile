@@ -17,9 +17,9 @@ import { BorderWidths } from '@/theme'
 
 type DiscoverNavId = typeof DISCOVER_NAV_IDS[number]
 
-const tabMeta: Record<DiscoverNavId, { icon: string, label: 'nav_search' | 'nav_songlist' | 'nav_top' }> = {
+const tabMeta: Record<DiscoverNavId, { icon: string, label: 'nav_search' | 'discover_songlist' | 'nav_top' }> = {
   nav_search: { icon: 'search-2', label: 'nav_search' },
-  nav_songlist: { icon: 'album', label: 'nav_songlist' },
+  nav_songlist: { icon: 'album', label: 'discover_songlist' },
   nav_top: { icon: 'leaderboard', label: 'nav_top' },
 }
 
