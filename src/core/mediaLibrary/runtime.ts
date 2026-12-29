@@ -1,5 +1,6 @@
 import settingState from '@/store/setting/state'
 import { createDocumentFolderBackend } from '@/utils/nativeModules/documentFolder'
+import { syncExternalSourceScripts } from '@/core/sourceSync'
 import { ContentRepository } from './contentRepository'
 import { FileJsonDocumentStore } from './fileStore'
 import { ManualLibrary } from './manualLibrary'
@@ -18,6 +19,7 @@ const createRepository = async() => {
     external: createDocumentFolderBackend(),
     getSavePath: () => settingState.setting['download.savePath'],
     keepSandboxCopy: () => settingState.setting['download.keepSandboxCopy'],
+    syncExternalSources: syncExternalSourceScripts,
   })
   const cache = new OnlineCache({
     fs,

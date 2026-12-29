@@ -1,5 +1,6 @@
 import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
+import { sha256Hex } from '@/utils/sha256'
 import { throttle } from './common'
 // import { gzip, ungzip } from '@/utils/nativeModules/gzip'
 // import { readFile, writeFile, temporaryDirectoryPath, unlink } from '@/utils/fs'
@@ -512,8 +513,10 @@ export const removeSyncHostHistory = async(index: number) => {
 }
 
 let userApis: LX.UserApi.UserApiInfo[] = []
+let userApisLoaded = false
 export const getUserApiList = async(): Promise<LX.UserApi.UserApiInfo[]> => {
   userApis = await getData<LX.UserApi.UserApiInfo[]>(userApiPrefix) ?? []
+  userApisLoaded = true
 
   // 移除 1.7.1 及之前版本的脚本数据被意外存储到列表中的问题
   let updated = false
@@ -526,6 +529,9 @@ export const getUserApiList = async(): Promise<LX.UserApi.UserApiInfo[]> => {
   if (updated) void saveData(userApiPrefix, userApis)
 
   return [...userApis]
+}
+const ensureUserApisLoaded = async() => {
+  if (!userApisLoaded) await getUserApiList()
 }
 export const getUserApiScript = async(id: string): Promise<string> => {
   const script = await getData<string>(`${userApiPrefix}${id}`) ?? ''
@@ -561,7 +567,9 @@ const matchInfo = (scriptInfo: string) => {
   return infos as Record<keyof typeof INFO_NAMES, string>
 }
 export const addUserApi = async(script: string): Promise<LX.UserApi.UserApiInfo> => {
-  const result = /^\/\*[\S|\s]+?\*\//.exec(script)
+  await ensureUserApisLoaded()
+  const normalizedScript = script.replace(/^\uFEFF/, '')
+  const result = /^\/\*[\S|\s]+?\*\//.exec(normalizedScript)
   if (!result) throw new Error(global.i18n.t('user_api_add_failed_tip'))
 
   let scriptInfo = matchInfo(result[0])
@@ -570,16 +578,18 @@ export const addUserApi = async(script: string): Promise<LX.UserApi.UserApiInfo>
   const apiInfo: LX.UserApi.UserApiInfo = {
     id: `user_api_${Math.random().toString().substring(2, 5)}_${Date.now()}`,
     ...scriptInfo,
+    sourceHash: sha256Hex(normalizedScript),
     allowShowUpdateAlert: true,
   }
   userApis.push(apiInfo)
   await saveDataMultiple([
     [userApiPrefix, userApis],
-    [`${userApiPrefix}${apiInfo.id}`, script],
+    [`${userApiPrefix}${apiInfo.id}`, normalizedScript],
   ])
   return apiInfo
 }
 export const removeUserApi = async(ids: string[]) => {
+  await ensureUserApisLoaded()
   if (!userApis) return []
   const _ids: string[] = []
   for (let index = userApis.length - 1; index > -1; index--) {
@@ -594,6 +604,7 @@ export const removeUserApi = async(ids: string[]) => {
   return [...userApis]
 }
 export const setUserApiAllowShowUpdateAlert = async(id: string, enable: boolean) => {
+  await ensureUserApisLoaded()
   const targetApi = userApis?.find(api => api.id == id)
   if (!targetApi) return
   targetApi.allowShowUpdateAlert = enable

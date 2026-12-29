@@ -498,6 +498,7 @@ function createEnvironment(options = {}) {
     external,
     getSavePath: () => '/sandbox/download/lxmusic',
     keepSandboxCopy: () => keepCopy,
+    syncExternalSources: options.syncExternalSources,
     now: () => 1_700_000_000_000,
   })
   const cache = new OnlineCache({
@@ -891,6 +892,36 @@ test('startup does not block on an external provider scan', async() => {
   await env.manual.waitForPendingRefresh()
   assert.equal(env.external.scanCalls, 1)
   assert.equal(env.manual.getEntries()[0].relativePath, 'Local.mp3')
+})
+
+test('external source sync runs before the first audio scan and on explicit rescans', async() => {
+  const events = []
+  let env
+  env = createEnvironment({
+    external: { configured: true, available: true },
+    syncExternalSources: async(access, options) => {
+      events.push({ scan: options.scan, audioScans: env.external.scanCalls, rootId: access.rootId })
+    },
+  })
+  await env.memoryFs.mkdirp(env.external.appRootPath)
+  env.memoryFs.putBytes('/external-root/lxmusic/Local.mp3', validMp3())
+
+  await env.manual.initialize()
+  await env.manual.waitForPendingRefresh()
+  assert.deepEqual(events, [{ scan: true, audioScans: 0, rootId: 'root-1' }])
+  assert.equal(env.external.scanCalls, 1)
+
+  await env.manual.refreshExternal(false, false)
+  assert.equal(events.at(-1).scan, false)
+  assert.equal(events.at(-1).audioScans, 1)
+
+  await env.manual.refreshIndex(false)
+  assert.equal(events.at(-1).scan, true)
+  assert.equal(env.external.scanCalls, 2)
+
+  env.external.rootId = 'root-2'
+  await env.manual.refreshExternal(false, false)
+  assert.deepEqual(events.at(-1), { scan: true, audioScans: 2, rootId: 'root-2' })
 })
 
 test('external failure falls back to sandbox and a later authorization publishes once', async() => {

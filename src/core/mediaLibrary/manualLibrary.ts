@@ -39,6 +39,7 @@ import type {
 
 const STORAGE_NAME = 'manual-library-v1.json'
 const PUBLICATION_JOURNAL_NAME = 'publication-journal-v1.json'
+const SOURCE_SYNC_STATE_NAME = 'external-source-sync-v1.json'
 const EXTERNAL_MANIFEST_PATH = '.lxmusic/manifest-v1.json'
 const STAGING_DIRECTORY = '.lxmusic/staging'
 const SCAN_PAGE_SIZE = 100
@@ -49,6 +50,7 @@ interface ManualLibraryOptions {
   external: ExternalFolderBackend | null
   getSavePath?: () => string
   keepSandboxCopy?: () => boolean
+  syncExternalSources?: (access: ExternalRootAccess, options: { scan: boolean }) => Promise<void>
   now?: () => number
 }
 
@@ -179,6 +181,7 @@ export class ManualLibrary {
   private readonly external: ExternalFolderBackend | null
   private readonly getSavePath: () => string
   private readonly keepSandboxCopy: () => boolean
+  private readonly syncExternalSources?: (access: ExternalRootAccess, options: { scan: boolean }) => Promise<void>
   private readonly now: () => number
   private entries = new Map<string, ManualLibraryEntry>()
   private externalStatus: ExternalRootStatus = emptyExternalStatus()
@@ -198,6 +201,7 @@ export class ManualLibrary {
     this.external = options.external
     this.getSavePath = options.getSavePath ?? (() => '')
     this.keepSandboxCopy = options.keepSandboxCopy ?? (() => false)
+    this.syncExternalSources = options.syncExternalSources
     this.now = options.now ?? (() => Date.now())
   }
 
@@ -748,6 +752,7 @@ export class ManualLibrary {
     }
     try {
       await this.recoverPendingPublicationsWithAccess(access).catch(() => 0)
+      await this.syncExternalSourcesForAccess(access, forceScan).catch(() => {})
       if (!forceScan) {
         this.updateScanProgress({ phase: 'manifest', scanned: 0, total: 0, matched: 0, skipped: 0, done: false })
         const manifestText = await access.readText(EXTERNAL_MANIFEST_PATH).catch(() => null)
@@ -766,6 +771,25 @@ export class ManualLibrary {
       emitMediaLibraryEvent({ type: 'library-changed' })
     } finally {
       await access.release().catch(() => {})
+    }
+  }
+
+  private async syncExternalSourcesForAccess(access: ExternalRootAccess, forceScan: boolean) {
+    if (!this.syncExternalSources) return
+    let restoredRootIds: string[] = []
+    try {
+      const stored = await this.localStore.read<{ schemaVersion?: number, restoredRootIds?: unknown }>(SOURCE_SYNC_STATE_NAME)
+      if (stored?.schemaVersion === 1 && Array.isArray(stored.restoredRootIds)) {
+        restoredRootIds = stored.restoredRootIds.filter((value): value is string => typeof value === 'string' && value.length > 0)
+      }
+    } catch {}
+    const scan = forceScan || !access.rootId || !restoredRootIds.includes(access.rootId)
+    await this.syncExternalSources(access, { scan })
+    if (scan && access.rootId) {
+      await this.localStore.write(SOURCE_SYNC_STATE_NAME, {
+        schemaVersion: 1,
+        restoredRootIds: [...new Set([...restoredRootIds, access.rootId])],
+      })
     }
   }
 

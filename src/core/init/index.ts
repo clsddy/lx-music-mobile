@@ -52,11 +52,6 @@ export default async() => {
   bootLog('Setting inited.')
   // console.log(setting)
 
-  await initializeMediaRepository().catch((error) => {
-    console.warn('Media repository initialization failed', error)
-  })
-  bootLog('Media repository inited.')
-
   await initTheme(setting)
   bootLog('Theme inited.')
   await initI18n(setting)
@@ -67,6 +62,11 @@ export default async() => {
 
   setApiSource(setting['common.apiSource'])
   bootLog('Api inited.')
+
+  await initializeMediaRepository().catch((error) => {
+    console.warn('Media repository initialization failed', error)
+  })
+  bootLog('Media repository inited.')
 
   registerPlaybackService()
   bootLog('Playback Service Registered.')
