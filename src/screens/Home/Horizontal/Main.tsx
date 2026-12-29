@@ -1,37 +1,22 @@
-import { useEffect, useMemo, useState } from 'react'
-import Search from '../Views/Search'
-import SongList from '../Views/SongList'
+import { useMemo } from 'react'
+import Discover from '../Views/Discover'
 import Mylist from '../Views/Mylist'
-import Leaderboard from '../Views/Leaderboard'
 import Download from '../Views/Download'
 import Setting from '../Views/Setting'
-import commonState, { type InitState as CommonState } from '@/store/common/state'
+import { useNavActiveId } from '@/store/common/hook'
+import { getHomePrimaryId } from '../navigation'
 
 
 const Main = () => {
-  const [id, setId] = useState(commonState.navActiveId)
-
-  useEffect(() => {
-    const handleUpdate = (id: CommonState['navActiveId']) => {
-      requestAnimationFrame(() => {
-        setId(id)
-      })
-    }
-    global.state_event.on('navActiveIdUpdated', handleUpdate)
-    return () => {
-      global.state_event.off('navActiveIdUpdated', handleUpdate)
-    }
-  }, [])
+  const id = getHomePrimaryId(useNavActiveId())
 
   const component = useMemo(() => {
     switch (id) {
-      case 'nav_songlist': return <SongList />
-      case 'nav_top': return <Leaderboard />
-      case 'nav_love': return <Mylist />
-      case 'nav_download': return <Download />
-      case 'nav_setting': return <Setting />
-      case 'nav_search':
-      default: return <Search />
+      case 'library': return <Mylist />
+      case 'download': return <Download />
+      case 'settings': return <Setting />
+      case 'discover':
+      default: return <Discover />
     }
   }, [id])
 

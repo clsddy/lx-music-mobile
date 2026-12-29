@@ -1,15 +1,22 @@
-import { memo } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import { ScrollView, TouchableOpacity, View } from 'react-native'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
 import { useTheme } from '@/store/theme/hook'
 import { Icon } from '@/components/common/Icon'
 import { confirmDialog, createStyle, exitApp as backHome } from '@/utils/tools'
-import { NAV_MENUS } from '@/config/constant'
-import type { InitState } from '@/store/common/state'
-// import commonState from '@/store/common/state'
+import type { NAV_ID_Type } from '@/config/constant'
 import { exitApp, setNavActiveId } from '@/core/common'
 import { BorderWidths } from '@/theme'
 import { useSettingValue } from '@/store/setting/hook'
+import { useI18n } from '@/lang'
+import {
+  HOME_PRIMARY_NAV,
+  getHomePrimaryId,
+  getHomePrimaryTarget,
+  isDiscoverNavId,
+  type HomePrimaryId,
+  type HomePrimaryTitleKey,
+} from '../navigation'
 
 const NAV_WIDTH = 68
 
@@ -39,18 +46,17 @@ const styles = createStyle({
     flex: 1,
   },
   list: {
-    // paddingTop: 10,
+    paddingTop: 8,
     paddingBottom: 15,
   },
   menuItem: {
     flexDirection: 'row',
-    paddingTop: 15,
-    paddingBottom: 15,
-    // paddingLeft: 25,
-    // paddingRight: 25,
+    height: 52,
+    marginHorizontal: 10,
+    marginBottom: 4,
+    borderRadius: 14,
     justifyContent: 'center',
     alignItems: 'center',
-    // backgroundColor: 'rgba(0, 0, 0, 0.2)',
   },
   iconContent: {
     // width: 24,
@@ -76,39 +82,69 @@ const Header = () => {
   )
 }
 
-type IdType = InitState['navActiveId'] | 'nav_exit' | 'back_home'
+type UtilityIdType = 'nav_exit' | 'back_home'
 
-const MenuItem = ({ id, icon, onPress }: {
-  id: IdType
+const PrimaryItem = ({ id, icon, titleKey, active, onPress }: {
+  id: HomePrimaryId
   icon: string
-  onPress: (id: IdType) => void
+  titleKey: HomePrimaryTitleKey
+  active: boolean
+  onPress: (id: HomePrimaryId) => void
 }) => {
-  // const t = useI18n()
-  const activeId = useNavActiveId()
   const theme = useTheme()
+  const t = useI18n()
 
-  return activeId == id
-    ? <View style={styles.menuItem}>
-        <View style={styles.iconContent}>
-          <Icon name={icon} size={20} color={theme['c-primary-font-active']} />
-        </View>
-        {/* <Text style={styles.text} size={14} color={theme['c-primary-font']}>{t(id)}</Text> */}
+  return (
+    <TouchableOpacity
+      accessibilityRole="tab"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={t(titleKey)}
+      testID={`home-aside-${id}`}
+      style={[
+        styles.menuItem,
+        active ? { backgroundColor: theme['c-primary-light-700-alpha-500'] } : null,
+      ]}
+      onPress={() => { if (!active) onPress(id) }}
+    >
+      <View style={styles.iconContent}>
+        <Icon name={icon} size={21} color={active ? theme['c-primary-font-active'] : theme['c-font-label']} />
       </View>
-    : <TouchableOpacity style={styles.menuItem} onPress={() => { onPress(id) }}>
-        <View style={styles.iconContent}>
-          <Icon name={icon} size={20} color={theme['c-font-label']} />
-        </View>
-        {/* <Text style={styles.text} size={14}>{t(id)}</Text> */}
-      </TouchableOpacity>
+    </TouchableOpacity>
+  )
+}
+
+const UtilityItem = ({ id, icon, onPress }: {
+  id: UtilityIdType
+  icon: string
+  onPress: (id: UtilityIdType) => void
+}) => {
+  const theme = useTheme()
+  return (
+    <TouchableOpacity style={styles.menuItem} onPress={() => { onPress(id) }}>
+      <View style={styles.iconContent}>
+        <Icon name={icon} size={20} color={theme['c-font-label']} />
+      </View>
+    </TouchableOpacity>
+  )
 }
 
 export default memo(() => {
   const theme = useTheme()
-  // console.log('render drawer nav')
   const showBackBtn = useSettingValue('common.showBackBtn')
   const showExitBtn = useSettingValue('common.showExitBtn')
+  const activeId = useNavActiveId()
+  const activePrimaryId = getHomePrimaryId(activeId)
+  const lastDiscoverNavId = useRef<NAV_ID_Type>(isDiscoverNavId(activeId) ? activeId : 'nav_search')
 
-  const handlePress = (id: IdType) => {
+  useEffect(() => {
+    if (isDiscoverNavId(activeId)) lastDiscoverNavId.current = activeId
+  }, [activeId])
+
+  const handlePrimaryPress = (id: HomePrimaryId) => {
+    setNavActiveId(getHomePrimaryTarget(id, lastDiscoverNavId.current))
+  }
+
+  const handleUtilityPress = (id: UtilityIdType) => {
     switch (id) {
       case 'nav_exit':
         void confirmDialog({
@@ -121,11 +157,8 @@ export default memo(() => {
         return
       case 'back_home':
         backHome()
-        return
+        break
     }
-
-    global.app_event.changeMenuVisible(false)
-    setNavActiveId(id)
   }
 
   return (
@@ -133,14 +166,23 @@ export default memo(() => {
       <Header />
       <ScrollView style={styles.menus}>
         <View style={styles.list}>
-          {NAV_MENUS.map(menu => <MenuItem key={menu.id} id={menu.id} icon={menu.icon} onPress={handlePress} />)}
+          {HOME_PRIMARY_NAV.map(item => (
+            <PrimaryItem
+              key={item.id}
+              id={item.id}
+              icon={item.icon}
+              titleKey={item.titleKey}
+              active={activePrimaryId == item.id}
+              onPress={handlePrimaryPress}
+            />
+          ))}
         </View>
       </ScrollView>
       {
-        showBackBtn ? <MenuItem id="back_home" icon="home" onPress={handlePress} /> : null
+        showBackBtn ? <UtilityItem id="back_home" icon="home" onPress={handleUtilityPress} /> : null
       }
       {
-        showExitBtn ? <MenuItem id="nav_exit" icon="exit2" onPress={handlePress} /> : null
+        showExitBtn ? <UtilityItem id="nav_exit" icon="exit2" onPress={handleUtilityPress} /> : null
       }
     </View>
   )
