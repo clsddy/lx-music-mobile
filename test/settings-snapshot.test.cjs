@@ -59,18 +59,168 @@ function createLoader(overrides = {}, globals = {}) {
 
 const makeAccess = (files = new Map()) => {
   const writes = []
+  const reads = []
   return {
     files,
     writes,
+    reads,
     async readText(name) {
+      reads.push(name)
       const value = files.get(name)
       return value == null ? null : Buffer.from(value).toString('utf8')
+    },
+    async stat(name) {
+      const value = files.get(name)
+      if (value == null) return null
+      return {
+        name,
+        path: name,
+        size: Buffer.from(value).length,
+        isFile: true,
+        isDirectory: false,
+        mtime: 0,
+        classification: 'local',
+      }
     },
     async writeTextAtomic(name, value) {
       files.set(name, Uint8Array.from(Buffer.from(value)))
       writes.push([name, value])
     },
     async release() {},
+  }
+}
+
+const createApplyHarness = (failureStage = null) => {
+  const defaults = createLoader().load('src/config/defaultSetting.ts').default
+  const initialSetting = {
+    ...defaults,
+    'common.langId': 'zh_cn',
+    'theme.id': 'green',
+    'player.volume': 0.4,
+    'download.quality': '320k',
+  }
+  const settingState = { setting: { ...initialSetting } }
+  const commonState = { fontSize: 0.9 }
+  const globalLx = { qualityList: {}, fontSize: 0.9 }
+  const i18n = {
+    locale: 'zh_cn',
+    availableLocales: ['zh_cn', 'zh_tw', 'en_us'],
+    t: value => value,
+  }
+  const saves = []
+  const savedFonts = []
+  const languages = []
+  const themes = []
+  const updates = []
+  let fresh = true
+  let readyCalls = 0
+  let saveDataCalls = 0
+  let getThemeCalls = 0
+  let themeSetCalls = 0
+
+  const loader = createLoader({
+    '@/config/constant': {
+      storageDataPrefix: {
+        setting: '@setting_v1',
+        settingsProfileReady: '@settings_profile_ready_v1',
+      },
+    },
+    '@/config/setting': {
+      isSettingProfileFresh: () => fresh,
+      markSettingProfileReady: async() => {
+        readyCalls++
+        fresh = false
+      },
+    },
+    '@/plugins/storage': {
+      saveData: async(key, value) => {
+        saves.push({ key, value: { ...value } })
+        saveDataCalls++
+        if (failureStage === 'saveData' && saveDataCalls === 1) throw new Error('saveData failed')
+      },
+    },
+    '@/store/setting/action': {
+      __esModule: true,
+      default: {
+        updateSetting(partial) {
+          updates.push({ ...partial })
+          settingState.setting = { ...settingState.setting, ...partial }
+        },
+      },
+    },
+    '@/store/setting/state': settingState,
+    '@/store/common/state': commonState,
+    '@/store/common/action': {
+      __esModule: true,
+      default: {
+        setFontSize(size) { commonState.fontSize = size },
+      },
+    },
+    '@/store/theme/action': {
+      __esModule: true,
+      default: {
+        setTheme(theme) {
+          themeSetCalls++
+          themes.push(theme.id)
+          if (failureStage === 'setTheme' && themeSetCalls === 1) throw new Error('setTheme failed')
+        },
+      },
+    },
+    '@/theme/themes': {
+      getAllThemes: async() => ({
+        themes: [{ id: 'green' }, { id: 'blue' }],
+        userThemes: [],
+      }),
+      getTheme: async() => {
+        getThemeCalls++
+        if (failureStage === 'getTheme' && getThemeCalls === 2) throw new Error('getTheme failed')
+        return { id: settingState.setting['theme.id'] }
+      },
+    },
+    '@/lang/i18n': {
+      setLanguage(locale) {
+        languages.push(locale)
+        i18n.locale = locale
+      },
+    },
+    '@/utils/data': {
+      getUserApiList: async() => [],
+      saveFontSize: async size => {
+        savedFonts.push(size)
+        if (failureStage === 'saveFontSize' && size === 1.2) throw new Error('saveFontSize failed')
+      },
+    },
+    '@/utils/nativeModules/documentFolder': { createDocumentFolderBackend: () => null },
+  }, { lx: globalLx, i18n })
+
+  const snapshot = {
+    settingVersion: defaults.version,
+    updatedAt: 1,
+    preferences: {
+      'common.langId': 'en_us',
+      'theme.id': 'blue',
+      'player.volume': 0.8,
+      'download.quality': 'flac',
+    },
+    fontSize: 1.2,
+    activeSource: null,
+  }
+
+  return {
+    loader,
+    snapshot,
+    initialSetting,
+    settingState,
+    commonState,
+    globalLx,
+    i18n,
+    saves,
+    savedFonts,
+    languages,
+    themes,
+    updates,
+    get readyCalls() { return readyCalls },
+    get fresh() { return fresh },
   }
 }
 
@@ -122,6 +272,8 @@ test('settings snapshot whitelists portable preferences, excludes secrets and de
     'sync.enable',
     'player.timeoutExit',
     'player.soundEffect.convolution.fileName',
+    'desktopLyric.position.x',
+    'desktopLyric.position.y',
   ]) {
     assert.equal(Object.prototype.hasOwnProperty.call(snapshot.preferences, key), false, key)
   }
@@ -144,7 +296,14 @@ test('settings snapshot whitelists portable preferences, excludes secrets and de
     preferences: {
       'common.shareType': 'invalid',
       'player.volume': 9,
+      'player.playbackRate': 10,
+      'player.cacheSize': 'not-a-number',
       'common.langId': 42,
+      'playDetail.vertical.style.lrcFontSize': 1e300,
+      'desktopLyric.style.opacity': -999,
+      'desktopLyric.position.x': 99999,
+      'theme.lightId': 'bad theme id!',
+      'download.fileName': '../bad',
       'download.savePath': '/private',
       'sync.enable': true,
       'theme.id': 'green',
@@ -157,6 +316,42 @@ test('settings snapshot whitelists portable preferences, excludes secrets and de
   assert.equal(unsafe.fontSize, 1)
   assert.equal(unsafe.activeSource, null)
   assert.equal(parseSettingsSnapshot(' '.repeat(300 * 1024)), null)
+  const multibyte = JSON.stringify({
+    schemaVersion: 1,
+    settingVersion: defaults.version,
+    updatedAt: 1,
+    preferences: {},
+    padding: '你'.repeat(90000),
+  })
+  assert.ok(multibyte.length < 256 * 1024)
+  assert.ok(Buffer.byteLength(multibyte, 'utf8') > 256 * 1024)
+  assert.equal(parseSettingsSnapshot(multibyte), null)
+
+  const invalidNumbers = Object.fromEntries(
+    Object.entries(defaults)
+      .filter(([, value]) => typeof value === 'number')
+      .map(([key]) => [key, 1e300]),
+  )
+  assert.deepEqual(Object.keys(parseSettingsSnapshot(JSON.stringify({
+    schemaVersion: 1,
+    settingVersion: defaults.version,
+    updatedAt: 1,
+    preferences: invalidNumbers,
+    ui: { fontSize: 1 },
+  })).preferences), [])
+
+  const invalidStrings = Object.fromEntries(
+    Object.entries(defaults)
+      .filter(([, value]) => typeof value === 'string')
+      .map(([key]) => [key, '\u0000invalid']),
+  )
+  assert.deepEqual(Object.keys(parseSettingsSnapshot(JSON.stringify({
+    schemaVersion: 1,
+    settingVersion: defaults.version,
+    updatedAt: 1,
+    preferences: invalidStrings,
+    ui: { fontSize: 1 },
+  })).preferences), [])
 })
 
 test('settings snapshot migrates older setting versions and rejects oversized files', () => {
@@ -254,7 +449,13 @@ test('first external access restores settings after sources and writes a normali
       __esModule: true,
       default: { setTheme(theme) { themes.push(theme.id) } },
     },
-    '@/theme/themes': { getTheme: async() => ({ id: 'restored-theme' }) },
+    '@/theme/themes': {
+      getAllThemes: async() => ({
+        themes: [{ id: 'green' }, { id: 'restored-theme' }],
+        userThemes: [],
+      }),
+      getTheme: async() => ({ id: 'restored-theme' }),
+    },
     '@/lang/i18n': { setLanguage: lang => { languages.push(lang) } },
     '@/utils/data': {
       getUserApiList: async() => userApis,
@@ -314,7 +515,10 @@ test('corrupt external snapshot is ignored without blocking profile readiness an
     '@/store/common/state': { fontSize: 1 },
     '@/store/common/action': { __esModule: true, default: { setFontSize() {} } },
     '@/store/theme/action': { __esModule: true, default: { setTheme() {} } },
-    '@/theme/themes': { getTheme: async() => ({ id: 'green' }) },
+    '@/theme/themes': {
+      getAllThemes: async() => ({ themes: [{ id: 'green' }], userThemes: [] }),
+      getTheme: async() => ({ id: 'green' }),
+    },
     '@/lang/i18n': { setLanguage() {} },
     '@/utils/data': { getUserApiList: async() => [], saveFontSize: async() => {} },
     '@/utils/nativeModules/documentFolder': { createDocumentFolderBackend: () => null },
@@ -327,6 +531,107 @@ test('corrupt external snapshot is ignored without blocking profile readiness an
   const written = parseSettingsSnapshot(Buffer.from(files.get('.lxmusic/settings-v1.json')).toString('utf8'))
   assert.ok(written)
   assert.equal(written.preferences['theme.id'], 'green')
+})
+
+test('oversized external snapshot is rejected from stat before reading its contents', async() => {
+  const defaults = createLoader().load('src/config/defaultSetting.ts').default
+  const { parseSettingsSnapshot, SETTINGS_SNAPSHOT_PATH } = createLoader().load('src/core/settingsSnapshot.ts')
+  const oversized = Buffer.from(JSON.stringify({
+    schemaVersion: 1,
+    settingVersion: defaults.version,
+    updatedAt: 1,
+    preferences: {},
+    padding: '你'.repeat(90000),
+  }))
+  const access = makeAccess(new Map([[SETTINGS_SNAPSHOT_PATH, oversized]]))
+  let readyCalls = 0
+  const loader = createLoader({
+    '@/config/constant': {
+      storageDataPrefix: {
+        setting: '@setting_v1',
+        settingsProfileReady: '@settings_profile_ready_v1',
+      },
+    },
+    '@/config/setting': {
+      isSettingProfileFresh: () => true,
+      markSettingProfileReady: async() => { readyCalls++ },
+    },
+    '@/plugins/storage': { saveData: async() => {} },
+    '@/store/setting/action': { __esModule: true, default: { updateSetting() {} } },
+    '@/store/setting/state': { setting: { ...defaults } },
+    '@/store/common/state': { fontSize: 1 },
+    '@/store/common/action': { __esModule: true, default: { setFontSize() {} } },
+    '@/store/theme/action': { __esModule: true, default: { setTheme() {} } },
+    '@/theme/themes': {
+      getAllThemes: async() => ({ themes: [{ id: 'green' }], userThemes: [] }),
+      getTheme: async() => ({ id: 'green' }),
+    },
+    '@/lang/i18n': { setLanguage() {} },
+    '@/utils/data': { getUserApiList: async() => [], saveFontSize: async() => {} },
+    '@/utils/nativeModules/documentFolder': { createDocumentFolderBackend: () => null },
+  })
+  const { syncExternalSettingsFromAccess } = loader.load('src/core/settingsSync.ts')
+  const result = await syncExternalSettingsFromAccess(access)
+  assert.equal(result.restored, false)
+  assert.equal(readyCalls, 1)
+  assert.deepEqual(access.reads, [])
+  assert.ok(access.writes.some(([name]) => name === SETTINGS_SNAPSHOT_PATH))
+  const written = parseSettingsSnapshot(Buffer.from(access.files.get(SETTINGS_SNAPSHOT_PATH)).toString('utf8'))
+  assert.equal(written.preferences['theme.id'], 'green')
+})
+
+test('settings snapshot application rolls back settings, storage, font, language, and theme at every failure stage', async() => {
+  for (const stage of ['saveData', 'saveFontSize', 'getTheme', 'setTheme']) {
+    const harness = createApplyHarness(stage)
+    const { applySettingsSnapshot } = harness.loader.load('src/core/settingsSync.ts')
+    await assert.rejects(
+      () => applySettingsSnapshot(harness.snapshot),
+      new RegExp(`${stage} failed`),
+      stage,
+    )
+    assert.equal(harness.settingState.setting['player.volume'], 0.4, stage)
+    assert.equal(harness.settingState.setting['common.langId'], 'zh_cn', stage)
+    assert.equal(harness.settingState.setting['theme.id'], 'green', stage)
+    assert.equal(harness.commonState.fontSize, 0.9, stage)
+    assert.equal(harness.globalLx.fontSize, 0.9, stage)
+    assert.equal(harness.i18n.locale, 'zh_cn', stage)
+    assert.equal(harness.saves.at(-1).value['player.volume'], 0.4, stage)
+    assert.equal(harness.savedFonts.at(-1), 0.9, stage)
+    assert.equal(harness.themes.at(-1), 'green', stage)
+    assert.ok(harness.updates.length >= 2, stage)
+  }
+})
+
+test('external restore keeps profile pending and leaves snapshot untouched when transactional apply fails', async() => {
+  const harness = createApplyHarness('saveFontSize')
+  const { SETTINGS_SNAPSHOT_PATH, parseSettingsSnapshot } = harness.loader.load('src/core/settingsSnapshot.ts')
+  const { fontSize, ...snapshotInfo } = harness.snapshot
+  const snapshotText = JSON.stringify({
+    schemaVersion: 1,
+    ...snapshotInfo,
+    ui: { fontSize },
+  })
+  assert.equal(parseSettingsSnapshot(snapshotText).fontSize, 1.2)
+  const access = makeAccess(new Map([
+    [SETTINGS_SNAPSHOT_PATH, Buffer.from(snapshotText)],
+  ]))
+  const { syncExternalSettingsFromAccess } = harness.loader.load('src/core/settingsSync.ts')
+  await assert.rejects(() => syncExternalSettingsFromAccess(access), /saveFontSize failed/)
+  assert.equal(harness.readyCalls, 0)
+  assert.equal(harness.fresh, true)
+  assert.deepEqual(access.writes, [])
+  assert.equal(harness.settingState.setting['player.volume'], 0.4)
+  assert.equal(harness.commonState.fontSize, 0.9)
+})
+
+test('settings snapshot apply drops theme identifiers that are not installed on this device', async() => {
+  const harness = createApplyHarness()
+  harness.snapshot.preferences['theme.id'] = 'missing_theme'
+  const { applySettingsSnapshot } = harness.loader.load('src/core/settingsSync.ts')
+  await applySettingsSnapshot(harness.snapshot)
+  assert.equal(harness.settingState.setting['theme.id'], 'green')
+  assert.equal(harness.saves.at(-1).value['theme.id'], 'green')
+  assert.equal(harness.themes.at(-1), 'green')
 })
 
 test('fresh setting profiles stay pending across restarts until explicitly marked ready', async() => {
@@ -403,7 +708,10 @@ test('settings changes are debounced and flushed to the external backend atomica
     '@/store/common/state': { fontSize: 1.1 },
     '@/store/common/action': { __esModule: true, default: { setFontSize() {} } },
     '@/store/theme/action': { __esModule: true, default: { setTheme() {} } },
-    '@/theme/themes': { getTheme: async() => ({ id: 'green' }) },
+    '@/theme/themes': {
+      getAllThemes: async() => ({ themes: [{ id: 'green' }], userThemes: [] }),
+      getTheme: async() => ({ id: 'green' }),
+    },
     '@/lang/i18n': { setLanguage() {} },
     '@/utils/data': { getUserApiList: async() => [], saveFontSize: async() => {} },
     '@/utils/nativeModules/documentFolder': {
@@ -451,4 +759,5 @@ test('advanced settings labels exist in every locale and the settings registry e
   assert.match(advanced, /IsEnableAudioOffload/)
   assert.match(advanced, /AdditionalOptions/)
   assert.match(advanced, /IsShowHotSearch/)
+  assert.match(advanced, /isBluetoothLyricSupported/)
 })

@@ -35,6 +35,7 @@ import IsClickPlayList from '../List/IsClickPlayList'
 import IsShowAlbumName from '../List/IsShowAlbumName'
 import IsShowInterval from '../List/IsShowInterval'
 import AddMusicLocationType from '../List/AddMusicLocationType'
+import { isBluetoothLyricSupported } from '@/utils/nativeModules/lyricDesktop'
 
 export default memo(() => {
   const t = useI18n()
@@ -56,8 +57,12 @@ export default memo(() => {
       <ShareType />
       <SubTitle title={t('setting_advanced_group_player')}>
         <IsEnableAudioOffload />
-        <IsShowBluetoothLyric />
-        <IsShowBluetoothFullLyric />
+        {isBluetoothLyricSupported ? (
+          <>
+            <IsShowBluetoothLyric />
+            <IsShowBluetoothFullLyric />
+          </>
+        ) : null}
         {Platform.OS === 'android' ? <IsShowCarwithLyric /> : null}
         <IsShowNotificationImage />
         <IsShowLyricTranslation />

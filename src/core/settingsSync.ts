@@ -6,7 +6,7 @@ import settingState from '@/store/setting/state'
 import commonState from '@/store/common/state'
 import commonActions from '@/store/common/action'
 import themeActions from '@/store/theme/action'
-import { getTheme } from '@/theme/themes'
+import { getAllThemes, getTheme } from '@/theme/themes'
 import { setLanguage as applyLanguage } from '@/lang/i18n'
 import { getUserApiList, saveFontSize } from '@/utils/data'
 import { createDocumentFolderBackend } from '@/utils/nativeModules/documentFolder'
@@ -15,6 +15,7 @@ import {
   createSettingsSnapshot,
   parseSettingsSnapshot,
   SETTINGS_SNAPSHOT_PATH,
+  SETTINGS_SNAPSHOT_MAX_BYTES,
   type ParsedSettingsSnapshot,
   type SettingsActiveSource,
   type SettingsSnapshotV1,
@@ -55,7 +56,10 @@ export const buildCurrentSettingsSnapshot = async(now = Date.now()): Promise<Set
 export const writeCurrentSettingsSnapshot = async(access: ExternalRootAccess) => {
   const snapshot = await buildCurrentSettingsSnapshot()
   const text = JSON.stringify(snapshot)
-  const current = await access.readText(SETTINGS_SNAPSHOT_PATH)
+  const currentStat = await access.stat(SETTINGS_SNAPSHOT_PATH).catch(() => null)
+  const current = currentStat?.isFile && currentStat.size <= SETTINGS_SNAPSHOT_MAX_BYTES
+    ? await access.readText(SETTINGS_SNAPSHOT_PATH)
+    : null
   if (current === text) return false
   await access.writeTextAtomic(SETTINGS_SNAPSHOT_PATH, text)
   return true
@@ -71,8 +75,21 @@ const resolveRestoredActiveSource = async(source: SettingsActiveSource | null) =
   return byName?.id ?? null
 }
 
+const filterKnownThemePreferences = async(preferences: Partial<LX.AppSetting>) => {
+  const keys = ['theme.id', 'theme.lightId', 'theme.darkId'] as const
+  if (!keys.some(key => Object.prototype.hasOwnProperty.call(preferences, key))) return preferences
+  const { themes, userThemes } = await getAllThemes()
+  const validIds = new Set([...themes, ...userThemes].map(theme => theme.id))
+  const filtered = { ...preferences }
+  for (const key of keys) {
+    const value = filtered[key]
+    if (typeof value === 'string' && !validIds.has(value)) delete filtered[key]
+  }
+  return filtered
+}
+
 export const applySettingsSnapshot = async(snapshot: ParsedSettingsSnapshot) => {
-  const preferences: Partial<LX.AppSetting> = { ...snapshot.preferences }
+  let preferences: Partial<LX.AppSetting> = { ...snapshot.preferences }
   let activeSourceId: string | null = null
   if (snapshot.activeSource) {
     activeSourceId = await resolveRestoredActiveSource(snapshot.activeSource)
@@ -82,20 +99,47 @@ export const applySettingsSnapshot = async(snapshot: ParsedSettingsSnapshot) => 
     delete preferences['common.apiSource']
   }
 
-  settingActions.updateSetting(preferences)
-  await saveData(storageDataPrefix.setting, settingState.setting)
+  preferences = await filterKnownThemePreferences(preferences)
+  const previousSettings = { ...settingState.setting }
+  const previousFontSize = commonState.fontSize
+  const previousGlobalFontSize = global.lx.fontSize
+  const previousLanguage = global.i18n?.locale ?? null
+  const previousTheme = await getTheme()
 
-  global.lx.fontSize = snapshot.fontSize
-  commonActions.setFontSize(snapshot.fontSize)
-  await saveFontSize(snapshot.fontSize)
-
-  const lang = settingState.setting['common.langId']
-  if (lang && global.i18n != null && global.i18n.availableLocales.includes(lang)) {
-    applyLanguage(lang)
+  const attempt = async(task: () => unknown) => {
+    try {
+      await task()
+    } catch {}
   }
-  const theme = await getTheme()
-  themeActions.setTheme(theme)
-  return activeSourceId
+
+  try {
+    settingActions.updateSetting(preferences)
+    await saveData(storageDataPrefix.setting, settingState.setting)
+    await saveFontSize(snapshot.fontSize)
+    const theme = await getTheme()
+
+    global.lx.fontSize = snapshot.fontSize
+    commonActions.setFontSize(snapshot.fontSize)
+    const lang = settingState.setting['common.langId']
+    if (lang && global.i18n != null && global.i18n.availableLocales.includes(lang)) {
+      applyLanguage(lang)
+    }
+    themeActions.setTheme(theme)
+    return activeSourceId
+  } catch (error) {
+    await attempt(() => { settingActions.updateSetting(previousSettings) })
+    await attempt(async() => saveData(storageDataPrefix.setting, settingState.setting))
+    await attempt(async() => saveFontSize(previousFontSize))
+    await attempt(() => {
+      global.lx.fontSize = previousGlobalFontSize
+      commonActions.setFontSize(previousFontSize)
+    })
+    if (previousLanguage && global.i18n != null && global.i18n.availableLocales.includes(previousLanguage)) {
+      await attempt(() => { applyLanguage(previousLanguage) })
+    }
+    await attempt(() => { themeActions.setTheme(previousTheme) })
+    throw error
+  }
 }
 
 export const syncExternalSettingsFromAccess = async(
@@ -104,12 +148,15 @@ export const syncExternalSettingsFromAccess = async(
   let restored = false
   let activeSourceId: string | null = null
   if (isSettingProfileFresh()) {
-    const text = await access.readText(SETTINGS_SNAPSHOT_PATH)
-    if (typeof text === 'string' && text.length > 0) {
-      const parsed = parseSettingsSnapshot(text)
-      if (parsed) {
-        activeSourceId = await applySettingsSnapshot(parsed)
-        restored = true
+    const stat = await access.stat(SETTINGS_SNAPSHOT_PATH).catch(() => null)
+    if (stat?.isFile && stat.size > 0 && stat.size <= SETTINGS_SNAPSHOT_MAX_BYTES) {
+      const text = await access.readText(SETTINGS_SNAPSHOT_PATH)
+      if (typeof text === 'string' && text.length > 0) {
+        const parsed = parseSettingsSnapshot(text)
+        if (parsed) {
+          activeSourceId = await applySettingsSnapshot(parsed)
+          restored = true
+        }
       }
     }
     await markSettingProfileReady()

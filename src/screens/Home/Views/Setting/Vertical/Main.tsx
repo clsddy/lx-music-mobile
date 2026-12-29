@@ -2,6 +2,7 @@ import { memo, useCallback, useState } from 'react'
 import { ScrollView, TouchableOpacity, View } from 'react-native'
 
 import { useTheme } from '@/store/theme/hook'
+import commonState from '@/store/common/state'
 import { useI18n } from '@/lang'
 import { useBackHandler } from '@/utils/hooks/useBackHandler'
 import { createStyle } from '@/utils/tools'
@@ -14,6 +15,7 @@ import {
   SETTING_GROUPS,
   type SettingScreenIds,
 } from '../categories'
+import { handleSettingDetailBack } from './backHandler'
 
 const CategoryRow = memo(({
   id,
@@ -68,9 +70,7 @@ export default () => {
   }, [])
 
   useBackHandler(useCallback(() => {
-    if (!activeId) return false
-    handleBack()
-    return true
+    return handleSettingDetailBack(activeId, commonState.navActiveId, handleBack)
   }, [activeId, handleBack]))
 
   if (activeId) {

@@ -1,6 +1,7 @@
-import { NativeModules, NativeEventEmitter } from 'react-native'
+import { NativeModules, NativeEventEmitter, Platform } from 'react-native'
 
 const { LyricModule } = NativeModules
+export const isBluetoothLyricSupported = Platform.OS == 'ios' || (Platform.OS == 'android' && !!LyricModule)
 
 // export const themes = [
 //   { id: 'green', value: '#07c556' },
