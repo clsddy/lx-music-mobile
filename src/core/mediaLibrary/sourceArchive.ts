@@ -14,11 +14,21 @@ export type SourceArchiveRemoveResult = 'removed' | 'absent' | 'conflict' | 'fai
 
 const sourceFilePattern = /\.js$/i
 const managedSourceFilePattern = /^lx-source-.+-([0-9a-f]{12})\.js$/
+const headerPattern = /^\/\*[\s\S]*?\*\//
+const nameMetadataPattern = /(?:^|\n)\s*\*?\s*@name\s+\S+/
 
 export const normalizeSourceScript = (script: string) => script.replace(/^\uFEFF/, '')
 
-export const hasSourceScriptHeader = (script: string) => {
-  return /^\/\*[\s\S]+?\*\//.test(normalizeSourceScript(script))
+const getSourceScriptHeader = (script: string) => {
+  const match = headerPattern.exec(normalizeSourceScript(script))
+  return match ? match[0] : null
+}
+
+export const hasSourceScriptHeader = (script: string) => getSourceScriptHeader(script) != null
+
+export const hasSourceScriptMetadata = (script: string) => {
+  const header = getSourceScriptHeader(script)
+  return header != null && nameMetadataPattern.test(header)
 }
 
 const safeSourceName = (name: string) => {
@@ -59,7 +69,7 @@ export const scanArchivedSourceScripts = async(access: ExternalRootAccess): Prom
       const text = await access.readText(item.name)
       if (text == null || text.length > SOURCE_ARCHIVE_MAX_BYTES) continue
       const normalized = normalizeSourceScript(text)
-      if (!hasSourceScriptHeader(normalized) || !isOwnedManagedArchive(item.name, normalized)) continue
+      if (!hasSourceScriptMetadata(normalized) || !isOwnedManagedArchive(item.name, normalized)) continue
       scripts.push({ fileName: item.name, script: normalized })
     }
   } while (cursor)
@@ -73,18 +83,18 @@ export const writeOwnedSourceArchive = async(
 ): Promise<SourceArchiveWriteResult> => {
   const normalized = normalizeSourceScript(script)
   const fileName = getSourceArchiveFileName(info, normalized)
-  let current: string | null
+  let result: 'written' | 'exists' | 'failed'
   try {
-    current = await access.readText(fileName)
+    result = await access.writeTextIfAbsent(fileName, normalized)
   } catch {
     return 'failed'
   }
-  if (current != null) {
-    return normalizeSourceScript(current) === normalized ? 'unchanged' : 'conflict'
-  }
+  if (result === 'written') return 'written'
+  if (result !== 'exists') return 'failed'
   try {
-    await access.writeTextAtomic(fileName, normalized)
-    return 'written'
+    const current = await access.readText(fileName)
+    if (current == null) return 'failed'
+    return normalizeSourceScript(current) === normalized ? 'unchanged' : 'conflict'
   } catch {
     return 'failed'
   }
@@ -97,17 +107,8 @@ export const removeOwnedSourceArchive = async(
 ): Promise<SourceArchiveRemoveResult> => {
   const normalized = normalizeSourceScript(script)
   const fileName = getSourceArchiveFileName(info, normalized)
-  let current: string | null
   try {
-    current = await access.readText(fileName)
-  } catch {
-    return 'failed'
-  }
-  if (current == null) return 'absent'
-  if (normalizeSourceScript(current) !== normalized) return 'conflict'
-  try {
-    await access.removeItems([fileName])
-    return 'removed'
+    return await access.removeTextIfEquals(fileName, normalized)
   } catch {
     return 'failed'
   }
@@ -125,10 +126,10 @@ export const removeOwnedSourceArchiveByHash = async(
     return 'failed'
   }
   if (current == null) return 'absent'
-  if (sha256Hex(normalizeSourceScript(current)) !== sourceHash) return 'conflict'
+  const normalized = normalizeSourceScript(current)
+  if (sha256Hex(normalized) !== sourceHash) return 'conflict'
   try {
-    await access.removeItems([fileName])
-    return 'removed'
+    return await access.removeTextIfEquals(fileName, normalized)
   } catch {
     return 'failed'
   }

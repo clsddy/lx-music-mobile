@@ -40,6 +40,8 @@ interface NativeDocumentFolderModule {
   }>
   readText?: (relativePath: string) => Promise<string | null>
   writeTextAtomic?: (relativePath: string, value: string) => Promise<void>
+  writeTextIfAbsent?: (relativePath: string, value: string) => Promise<'written' | 'exists'>
+  removeTextIfEquals?: (relativePath: string, expectedValue: string) => Promise<'removed' | 'absent' | 'conflict'>
   moveItems?: (items: Array<{ sourcePath: string, destinationRelativePath: string }>, mode: 'move' | 'copy') => Promise<void>
   removeItems?: (relativePaths: string[]) => Promise<void>
   statItem?: (relativePath: string) => Promise<{
@@ -64,6 +66,8 @@ const getNativeModule = (): NativeDocumentFolderModule | null => {
     typeof module.scanPage !== 'function' ||
     typeof module.readText !== 'function' ||
     typeof module.writeTextAtomic !== 'function' ||
+    typeof module.writeTextIfAbsent !== 'function' ||
+    typeof module.removeTextIfEquals !== 'function' ||
     typeof module.moveItems !== 'function' ||
     typeof module.removeItems !== 'function' ||
     typeof module.statItem !== 'function' ||
@@ -96,6 +100,20 @@ export const createDocumentFolderBackend = (): ExternalFolderBackend | null => {
     },
     async writeTextAtomic(relativePath, content) {
       return module.writeTextAtomic!(relativePath, content)
+    },
+    async writeTextIfAbsent(relativePath, content) {
+      try {
+        return await module.writeTextIfAbsent!(relativePath, content)
+      } catch {
+        return 'failed'
+      }
+    },
+    async removeTextIfEquals(relativePath, expectedValue) {
+      try {
+        return await module.removeTextIfEquals!(relativePath, expectedValue)
+      } catch {
+        return 'failed'
+      }
     },
     async scanPage(cursor, limit, includeUnknown) {
       const page = await module.scanPage!(cursor ?? '', limit, includeUnknown)
