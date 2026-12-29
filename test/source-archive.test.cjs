@@ -7,8 +7,13 @@ const ts = require('typescript')
 
 const root = path.join(__dirname, '..')
 
-function createLoader(overrides = {}) {
+function createLoader(overrides = {}, globals = {}) {
   const cache = new Map()
+  const globalValues = {
+    lx: { qualityList: {} },
+    i18n: { t: value => value },
+    ...globals,
+  }
   const loadAbsolute = filePath => {
     const resolvedPath = fs.existsSync(filePath) ? filePath : `${filePath}.ts`
     if (cache.has(resolvedPath)) return cache.get(resolvedPath)
@@ -37,7 +42,8 @@ function createLoader(overrides = {}) {
       Buffer,
       setTimeout,
       clearTimeout,
-      global: { lx: { qualityList: {} }, i18n: { t: value => value } },
+      ...globalValues,
+      global: globalValues,
     }, { filename: resolvedPath })
     return exports
   }
@@ -69,13 +75,18 @@ const makeAccess = ({
       writes.push([name, value])
     },
     async writeTextIfAbsent(name, value) {
-      if (files.has(name)) return 'exists'
+      if (files.has(name)) {
+        if ((classifications.get(name) ?? 'local') !== 'local') return 'conflict'
+        const current = Buffer.from(files.get(name)).toString('utf8')
+        return current === value ? 'unchanged' : 'conflict'
+      }
       files.set(name, Uint8Array.from(Buffer.from(value)))
       writes.push([name, value])
       return 'written'
     },
     async removeTextIfEquals(name, expected) {
       if (!files.has(name)) return 'absent'
+      if ((classifications.get(name) ?? 'local') !== 'local') return 'failed'
       const current = Buffer.from(files.get(name)).toString('utf8')
       if (current !== expected) return 'conflict'
       files.delete(name)
@@ -179,7 +190,7 @@ test('owned source archive writes and removals never overwrite or delete a confl
   const racingAccess = makeAccess({ files: racingFiles, writes })
   racingAccess.writeTextIfAbsent = async(name) => {
     racingFiles.set(name, Buffer.from(modified))
-    return 'exists'
+    return 'conflict'
   }
   assert.equal(await writeOwnedSourceArchive(racingAccess, info, script), 'conflict')
   assert.equal(Buffer.from(racingFiles.get(fileName)).toString('utf8'), modified)
@@ -207,6 +218,19 @@ test('owned source archive writes and removals never overwrite or delete a confl
   assert.equal(await writeOwnedSourceArchive(failing, info, script), 'failed')
   assert.equal(await removeOwnedSourceArchive(failing, info, script), 'failed')
   assert.equal(await removeOwnedSourceArchiveByHash(failing, fileName, sha.sha256Hex(script)), 'failed')
+
+  const placeholderAccess = makeAccess({
+    files: new Map([[fileName, script]]),
+    classifications: new Map([[fileName, 'placeholder']]),
+  })
+  let placeholderReads = 0
+  placeholderAccess.readText = async() => {
+    placeholderReads++
+    throw new Error('placeholder must not be read')
+  }
+  assert.equal(await writeOwnedSourceArchive(placeholderAccess, info, script), 'conflict')
+  assert.equal(await removeOwnedSourceArchiveByHash(placeholderAccess, fileName, sha.sha256Hex(script)), 'failed')
+  assert.equal(placeholderReads, 0)
 })
 
 test('external source sync restores scripts before audio scanning and backfills imported scripts', async() => {
@@ -290,7 +314,9 @@ test('external source sync surfaces import and pending cleanup failures so first
     },
   })
   const { syncExternalSourceScripts: syncPending } = pendingLoader.load('src/core/sourceSync.ts')
-  const failingAccess = makeAccess({ files: new Map() })
+  const failingAccess = makeAccess({
+    files: new Map([['lx-source-fish-0324d943d430.js', Buffer.from('script')]]),
+  })
   failingAccess.readText = async() => { throw new Error('provider read failed') }
   await assert.rejects(syncPending(failingAccess, { scan: false }), /Pending source archive cleanup failed/)
 })
@@ -472,4 +498,65 @@ test('selecting a user API is serialized with removal so no orphan archive is re
   ])
   assert.deepEqual(order, ['load', 'archive', 'remove'])
   assert.equal(state.list.length, 0)
+})
+
+test('switching from a custom source to a built-in source is serialized with async source loading', async() => {
+  const calls = []
+  const state = { list: [{ id: 'user_api_u1', name: 'Fish', sourceHash: 'hash' }] }
+  const scripts = new Map([['user_api_u1', '/*\n * @name Fish\n */\nconsole.log("old")']])
+  const settingState = { setting: { 'common.apiSource': '' } }
+  const loader = createLoader({
+    '@/store/userApi': {
+      state,
+      action: {
+        setStatus() {},
+        setUserApiList(list) { state.list = list },
+        addUserApi(info) { state.list.push(info) },
+        setUserApiAllowShowUpdateAlert() {},
+      },
+    },
+    '@/utils/data': {
+      getUserApiList: async() => [...state.list],
+      getUserApiScript: async id => {
+        await new Promise(resolve => setImmediate(resolve))
+        return scripts.get(id) ?? null
+      },
+      addUserApi: async() => { throw new Error('unexpected add') },
+      removeUserApi: async() => [...state.list],
+      setUserApiAllowShowUpdateAlert: async() => {},
+    },
+    '@/utils/nativeModules/userApi': {
+      destroy() { calls.push('destroy') },
+      loadScript(info) { calls.push(`load:${info.id}`) },
+    },
+    '@/utils/log': { log: { info() {}, warn() {}, error() {} } },
+    '@/utils/musicSdk': { supportQuality: { kw: ['128k'] } },
+    '@/utils/musicSdk/api-source-info': [{ id: 'kw', disabled: false }],
+    '@/store/setting/state': settingState,
+    './common': {
+      updateSetting(settings) {
+        Object.assign(settingState.setting, settings)
+        calls.push(`setting:${settings['common.apiSource']}`)
+      },
+    },
+    './mediaLibrary/sourceArchiveExternal': {
+      archiveSourceScript: async() => { calls.push('archive'); return 'written' },
+      removeArchivedSourceScript: async() => 'removed',
+    },
+    './mediaLibrary/sourceArchiveState': {
+      addPendingSourceArchiveRemoval: async() => {},
+      removePendingSourceArchiveRemoval: async() => {},
+    },
+  }, {
+    lx: { qualityList: {}, apiInitPromise: [Promise.resolve(), true, () => {}] },
+    requestAnimationFrame: callback => callback(),
+    state_event: { apiSourceUpdated(id) { calls.push(`event:${id}`) } },
+  })
+  const { setApiSource } = loader.load('src/core/apiSource.ts')
+  setApiSource('user_api_u1')
+  setApiSource('kw')
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(calls.indexOf('destroy') > calls.indexOf('load:user_api_u1'), true)
+  assert.equal(calls.at(-1), 'event:kw')
+  assert.equal(settingState.setting['common.apiSource'], 'kw')
 })
