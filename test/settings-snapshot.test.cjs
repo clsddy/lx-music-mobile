@@ -646,7 +646,8 @@ test('settings snapshot application rolls back settings, storage, font, language
       assert.equal(harness.themes.length, 0, stage)
       assert.equal(harness.updates.length, 0, stage)
     } else if (stage === 'saveData') {
-      assert.equal(harness.savedFonts.length, 0, stage)
+      assert.equal(harness.saves.at(-1).value['player.volume'], 0.4, stage)
+      assert.equal(harness.savedFonts.at(-1), 0.9, stage)
       assert.equal(harness.themes.length, 0, stage)
       assert.equal(harness.updates.length, 0, stage)
     } else if (stage === 'saveFontSize') {
