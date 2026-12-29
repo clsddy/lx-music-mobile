@@ -1,6 +1,9 @@
 name: Build
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       draft:
@@ -8,21 +11,29 @@ on:
         type: boolean
         default: false
 
-# 给 GITHUB_TOKEN 显式开通需要的写权限，避免 fork 默认 read-only 导致创建 tag / 发 release 时 403
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   Android:
     name: Android
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Check out git repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Verify release tag
+        shell: bash
+        run: |
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF}" != "refs/tags/v${PACKAGE_VERSION}" ]; then
+            echo "::error::Release tag must be v${PACKAGE_VERSION}, got ${GITHUB_REF}"
+            exit 1
+          fi
 
       - name: Setup Env
         uses: ./.github/actions/setup
@@ -51,20 +62,10 @@ jobs:
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
           node scripts/release-channel.cjs verify standard "$AAPT"
 
-      # Push tag to GitHub if package.json version's tag is not tagged
       - name: Get package version
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
           echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
-
-      - name: Create git tag
-        uses: pkgdeps/git-tag-action@v3
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          github_repo: ${{ github.repository }}
-          version: ${{ env.PACKAGE_VERSION }}
-          git_commit_sha: ${{ github.sha }}
-          git_tag_prefix: "v"
 
       - name: Generate file MD5
         run: |
@@ -208,7 +209,7 @@ jobs:
           body_path: ./publish/changeLog.md
           prerelease: false
           draft: ${{ inputs.draft == true }}
-          tag_name: v${{ env.PACKAGE_VERSION }}
+          tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
           fail_on_unmatched_files: true
           files: |

@@ -10,7 +10,11 @@ import releaseChannels from '../../release-channels.json'
 const FORK_OWNER = 'clsddy'
 const FORK_REPO = name
 const releaseAssets = new Map()
-const getReleaseTagPrefix = () => Platform.OS == 'ios' ? 'ios-v' : 'v'
+const getReleaseTagPrefix = () => {
+  if (Platform.OS == 'ios') return 'ios-v'
+  if (Platform.OS == 'macos') return 'macos-v'
+  return 'v'
+}
 
 const getUpdateChannel = () => {
   const channel = Object.values(releaseChannels).find(channel => channel.applicationId == APP_PACKAGE_NAME)

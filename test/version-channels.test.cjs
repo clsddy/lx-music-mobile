@@ -338,6 +338,8 @@ test('standard release keeps its explicit identity and existing signing configur
   assert.match(workflow, /draft: \$\{\{ inputs\.draft == true \}\}/)
   assert.match(workflow, /target_commitish: \$\{\{ github\.sha \}\}/)
   assert.match(workflow, /fail_on_unmatched_files: true/)
+  assert.doesNotMatch(workflow, /^\s+uses: pkgdeps\/git-tag-action/m)
+  assert.match(workflow, /refs\/tags\/v\$\{PACKAGE_VERSION\}/)
 })
 
 test('package metadata and manual release workflow guards stay consistent', () => {
@@ -363,12 +365,11 @@ test('package metadata and manual release workflow guards stay consistent', () =
   assert.doesNotMatch(xiaomiWorkflow, /LHX Music/)
 
   for (const name of ['sync-upstream.yml', 'sync-master-to-xiaomi.yml']) {
-    const workflow = fs.readFileSync(path.join(__dirname, `../.github/workflows/${name}`), 'utf8')
-    assert.doesNotMatch(workflow, /github\.event_name == '(push|schedule)'/)
+    assert.equal(fs.existsSync(path.join(__dirname, `../.github/workflows/${name}`)), false)
   }
 })
 
-test('iOS release links use the ios-v tag namespace', async() => {
+test('iOS and macOS release links use their platform tag namespaces', async() => {
   const updater = await loadUpdater(channels.standard.applicationId, { platform: 'ios' })
   assert.equal(updater.api.isInternalUpdateSupported, false)
   assert.equal(updater.api.getReleasePageUrl(version),
@@ -377,4 +378,9 @@ test('iOS release links use the ios-v tag namespace', async() => {
   assert.deepEqual(updater.openedUrls, [
     `https://github.com/clsddy/${repo}/releases/tag/ios-v${version}`,
   ])
+
+  const macos = await loadUpdater(channels.standard.applicationId, { platform: 'macos' })
+  assert.equal(macos.api.isInternalUpdateSupported, false)
+  assert.equal(macos.api.getReleasePageUrl(version),
+    `https://github.com/clsddy/${repo}/releases/tag/macos-v${version}`)
 })

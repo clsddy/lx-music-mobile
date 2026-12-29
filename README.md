@@ -14,9 +14,9 @@
 
 <p align="center">一个基于 React Native 开发的音乐软件</p>
 
-## 关于本仓库（Pride-lee / [lx-music-mobile](https://github.com/Pride-lee/lx-music-mobile)）
+## 关于本仓库（非官方下游 fork）
 
-本仓库在 **[lyswhut/lx-music-mobile](https://github.com/lyswhut/lx-music-mobile)** 上游基础上，合并他人分支后做了功能与体验向的修改。**Release 与 Issue 请以本仓库为准**；上游更新可通过 `git remote add upstream …` 后自行 `fetch` / `merge`。
+本仓库是 **[lyswhut/lx-music-mobile](https://github.com/lyswhut/lx-music-mobile)** 的独立下游发行 fork，由 `clsddy` 维护，不是上游官方项目。我们只读参考上游稳定版本，不向上游推送分支、标签或 PR；Release、Issue 和平台适配均以本 fork 为准。
 
 ### 相对上游的主要改动
 
@@ -33,16 +33,17 @@
 
 友好链接：https://linux.do
 
-### 同步上游示例
+## 开发与发布
 
-```bash
-git fetch upstream
-git merge upstream/master   # 或 git rebase upstream/master
-```
+- `main` 是通用基线：上游稳定版 + 已审核的通用改动。
+- `ios` 是当前 iOS 集成线；macOS 先完成可行性验证，再决定并入单一 Apple 线或独立分支。
+- 上游只读，只合并发布 tag；同步和发布都先在临时分支验证，再由维护者手动推送分支与平台标签。
+- 发布标签按平台隔离：Android 使用 `v*`，iOS 使用 `ios-v*`，未来 macOS 使用 `macos-v*`。
+- `master` 和 `xiaomi` 在兼容期只用于已有安装版本的更新 feed，不作为新的开发分支。
 
-### 自动同步上游 + 自动打包到 Release
+开发、验证与同步流程见 [docs/development.md](docs/development.md)、[docs/upstream-sync.md](docs/upstream-sync.md) 和 [docs/release-channels.md](docs/release-channels.md)。
 
-#### 小米后屏版的两个包名
+### 小米后屏版的两个包名
 
 `xiaomi` 分支每次发版会同时构建两组 APK，历史 release 会继续保留：
 
@@ -57,36 +58,6 @@ git merge upstream/master   # 或 git rebase upstream/master
 
 本地构建可以使用 `gradlew.bat assembleRelease -PlxReleaseChannel=luna` 或 `-PlxReleaseChannel=kuwo`。通道配置集中在 `release-channels.json`，主线默认构建 `standard`，仍使用 `cn.toside.music.mobile`。
 
-仓库已附带两个工作流，配合一次性配置即可让「同步上游」与「打包发版」全自动跑：
-
-- `.github/workflows/sync-upstream.yml`：每天 UTC 18:00（北京 02:00）自动 `merge upstream/master` 并推送，可在 Actions 页手动触发。
-- `.github/workflows/release.yml`：`push master` 或手动 `workflow_dispatch` 时构建多架构 APK 并发到 [Releases](https://github.com/Pride-lee/lx-music-mobile/releases)。
-
-#### 一次性需要在 GitHub 配置的 Secrets
-
-在仓库 **Settings → Secrets and variables → Actions → New repository secret** 添加：
-
-| Secret | 用途 | 是否必需 |
-|--------|------|----------|
-| `KEYSTORE_STORE_FILE_BASE64` | Android 签名 keystore 的 **base64**（`base64 -w0 your.keystore`） | 必需 |
-| `KEYSTORE_STORE_FILE` | keystore 文件名（构建时落到 `android/app/<这个名字>`） | 必需 |
-| `KEYSTORE_KEY_ALIAS` | keystore 的 key alias | 必需 |
-| `KEYSTORE_PASSWORD` | keystore 密码 | 必需 |
-| `KEYSTORE_KEY_PASSWORD` | key 密码 | 必需 |
-| `SYNC_TOKEN` | 一个 **Fine-grained PAT**，对本仓库给 **Contents: Read and write** + **Actions: Read and write**；用来让自动同步推送的提交能触发后续 workflow | 可选，强烈建议 |
-
-> 不配置 `SYNC_TOKEN` 也能跑：默认会退化为 `GITHUB_TOKEN` 推送，并显式调用 `release.yml` 的 `workflow_dispatch` 兜底；但 PAT 模式更稳，且能让 release.yml 通过 `push` 事件自然触发。
-
-#### 触发方式
-
-- **自动**：每天定时；如上游有更新，工作流会合并、推送并自动调起 Release 打包。
-- **手动**：到 **Actions → Sync Upstream → Run workflow**，可选输入 `upstream_branch`（默认 `master`）和是否同时跑 Release。
-- **直接发版**：到 **Actions → Build → Run workflow**，无需同步即可基于当前 master 重新打包发布。
-
-#### 版本号说明
-
-`release.yml` 使用 `package.json` 中的 `version` 作为 tag（前缀 `v`）。同步上游若未修改 `version`，tag 已存在时 `pkgdeps/git-tag-action` 不会重复创建；若希望每次同步都发新 release，可在合并完手动 bump 一下 `package.json` 的 version 再 push。
-
 ---
 
 ## 说明
@@ -99,14 +70,15 @@ git merge upstream/master   # 或 git rebase upstream/master
 已支持的平台：
 
 - Android 5 及以上
+- iOS（`ios` 分支）
+- macOS（规划中，先完成 `docs/macos-spike.md` 的可行性验证）
 
-***注：目前没有计划支持 iOS 和 HarmonyOS NEXT**。*<br>
 *桌面版项目地址：<https://github.com/lyswhut/lx-music-desktop>*<br>
 *LX Music 项目发展调整与新项目计划：https://github.com/lyswhut/lx-music-desktop/issues/1912*
 
 软件变化请查看[更新日志](https://github.com/lyswhut/lx-music-mobile/blob/master/CHANGELOG.md)。
 
-软件下载请查看 [GitHub Releases](https://github.com/lyswhut/lx-music-mobile/releases)。
+软件下载请查看 [本 fork 的 GitHub Releases](https://github.com/clsddy/lx-music-mobile/releases)。
 
 使用常见问题请参阅[移动版常见问题](https://lyswhut.github.io/lx-music-doc/mobile/faq)。
 
