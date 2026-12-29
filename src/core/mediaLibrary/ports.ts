@@ -47,6 +47,7 @@ export interface ExternalRootAccess {
   moveItems: (items: Array<{ sourcePath: string, destinationRelativePath: string }>, mode: 'move' | 'copy') => Promise<void>
   removeItems: (relativePaths: string[]) => Promise<void>
   stat: (relativePath: string) => Promise<MediaFileStat | null>
+  compareItem: (relativePath: string, sourcePath: string) => Promise<boolean>
   release: () => Promise<void>
 }
 

@@ -385,6 +385,7 @@
   "setting_online_cache_clear": "Clear Online Cache",
   "setting_online_cache_clear_tip": "Only clears the online cache. Manual downloads and files in the external folder are never removed.",
   "setting_online_cache_clear_success": "Online cache cleared",
+  "setting_online_cache_low_space": "Device storage is low. Online cache writes are paused; playback is unaffected.",
   "setting_list_add_music_location_type": "Position When Adding a Song to the List",
   "setting_list_add_music_location_type_bottom": "Bottom",
   "setting_list_add_music_location_type_top": "Top",

@@ -167,6 +167,8 @@ function downloaderSetup(options = {}) {
   const notices = []
   const refreshed = []
   const cacheRemoved = []
+  const transferRegistrations = []
+  const onlineWriteWaits = []
   const entries = new Map()
   const reservedNames = new Set()
   let stagingCounter = 0
@@ -242,6 +244,10 @@ function downloaderSetup(options = {}) {
       return true
     },
   }
+  const repository = {
+    async waitForOnlineWrite(key) { onlineWriteWaits.push(key) },
+    registerManualTransfer(key, transfer) { transferRegistrations.push([key, transfer]) },
+  }
   const api = load('src/core/music/downloader.ts', {
     'react-native': { Platform: { OS: 'android' }, Linking: { async openSettings() {} } },
     './downloadInfo': {
@@ -253,6 +259,7 @@ function downloaderSetup(options = {}) {
     '@/core/mediaLibrary/runtime': {
       async getManualLibrary() { return manual },
       async getOnlineCache() { return onlineCache },
+      async getMediaRepository() { return repository },
     },
     '@/core/mediaLibrary/identity': {
       getCanonicalIdentity(musicInfo, quality) { return { source: musicInfo.source, musicId: musicInfo.id, quality } },
@@ -301,7 +308,20 @@ function downloaderSetup(options = {}) {
   }, {
     global: { lx: { qualityList: { kw: ['128k', '320k', 'flac', 'master'] } }, i18n, app_event: { downloadListUpdate() {} } },
   })
-  return { ...api, files, downloads, settings, tags, stopped, notices, refreshed, cacheRemoved, jobs }
+  return {
+    ...api,
+    files,
+    downloads,
+    settings,
+    tags,
+    stopped,
+    notices,
+    refreshed,
+    cacheRemoved,
+    transferRegistrations,
+    onlineWriteWaits,
+    jobs,
+  }
 }
 
 test('selected quality reaches the download and real metadata writer', async() => {
@@ -347,6 +367,18 @@ test('double confirmation deduplicates and expired URLs refresh the same quality
   assert.deepEqual(setup.refreshed, ['320k'])
 })
 
+test('active download keys keep different qualities separate', async() => {
+  const setup = downloaderSetup({ pending: true })
+  const first = setup.downloadMusicToLocal(song(), selection(song(), '320k'))
+  const second = setup.downloadMusicToLocal(song(), selection(song(), 'flac'))
+  await tick()
+  const tasks = setup.getDownloadTasks()
+  assert.deepEqual(new Set(tasks.map(task => task.id)), new Set(['kw:1:320k', 'kw:1:flac']))
+  await Promise.all(tasks.map(task => setup.removeDownloadTask(task.id, true)))
+  await assert.rejects(first, /cancelled/)
+  await assert.rejects(second, /cancelled/)
+})
+
 test('metadata failure keeps audio and appears in completion status', async() => {
   const setup = downloaderSetup({ tagFailure: true, lyricFailure: true, settings: { 'download.isEmbedLyric': true } })
   const result = await setup.downloadMusicToLocal(song(), selection())
@@ -390,6 +422,8 @@ test('a complete online cache entry promotes to a manual download without anothe
   assert.deepEqual(setup.cacheRemoved, ['kw:1:320k'])
   assert.equal(releases, 1)
   assert.equal(setup.getDownloadTasks()[0].status, 'completed')
+  assert.deepEqual(setup.onlineWriteWaits, ['kw:1:320k'])
+  assert.equal(setup.transferRegistrations[0][0], 'kw:1:320k')
 })
 
 test('removing an active download stops even job zero and cleans partial audio', async() => {

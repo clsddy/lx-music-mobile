@@ -45,7 +45,7 @@ export const getMusicUrlInfo = async({ musicInfo, quality, isRefresh, allowToggl
   isRefresh: boolean
   allowToggleSource?: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
-}): Promise<{ url: string, quality: LX.Quality | null }> => {
+}): Promise<{ url: string, quality: LX.Quality | null, musicInfo: LX.Music.MusicInfoOnline }> => {
   // if (!musicInfo._types[type]) {
   //   // 兼容旧版酷我源搜索列表过滤128k音质的bug
   //   if (!(musicInfo.source == 'kw' && type == '128k')) throw new Error('该歌曲没有可播放的音频')
@@ -54,12 +54,12 @@ export const getMusicUrlInfo = async({ musicInfo, quality, isRefresh, allowToggl
   // }
   const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-  if (cachedUrl && !isRefresh) return { url: cachedUrl, quality: targetQuality }
+  if (cachedUrl && !isRefresh) return { url: cachedUrl, quality: targetQuality, musicInfo }
 
   return handleGetOnlineMusicUrl({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource }).then(({ url, quality: targetQuality, musicInfo: targetMusicInfo, isFromCache }) => {
     if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, targetQuality, url)
     void saveMusicUrl(musicInfo, targetQuality, url)
-    return { url, quality: targetQuality }
+    return { url, quality: targetQuality, musicInfo: targetMusicInfo }
   })
 }
 

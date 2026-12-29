@@ -34,14 +34,41 @@ export interface StreamingFlacEndedEvent {
   duration?: number
 }
 
+export interface StreamingFlacCacheEvent {
+  type: 'cache'
+  transferId: string
+  key: string
+  status: 'completed' | 'failed' | 'cancelled'
+  size?: number
+  path?: string
+  reason?: string
+}
+
 export type StreamingFlacEvent =
   | StreamingFlacStateEvent
   | StreamingFlacErrorEvent
   | StreamingFlacWarningEvent
   | StreamingFlacEndedEvent
+  | StreamingFlacCacheEvent
+
+export interface StreamingFlacCacheConfig {
+  transferId: string
+  key: string
+  partPath: string
+  finalPath: string
+  maxBytes: number
+  extension: string
+}
 
 interface NativeStreamingFlacModule {
-  openStream?: (url: string, headers?: Record<string, string>, volume?: number, rate?: number, autoplay?: boolean) => Promise<void>
+  openStream?: (
+    url: string,
+    headers?: Record<string, string>,
+    volume?: number,
+    rate?: number,
+    autoplay?: boolean,
+    cache?: StreamingFlacCacheConfig | null,
+  ) => Promise<void>
   resume?: () => Promise<void>
   pause?: () => Promise<void>
   stop?: () => Promise<void>
@@ -78,9 +105,16 @@ const assertSupported = <K extends keyof NativeStreamingFlacModule>(method: K) =
 
 export const isStreamingFlacSupported = Platform.OS == 'ios' && !!StreamingFlacPlayerModule
 
-export const openStreamingFlac = async(url: string, headers: Record<string, string> = {}, volume = 1, rate = 1, autoplay = true) => {
+export const openStreamingFlac = async(
+  url: string,
+  headers: Record<string, string> = {},
+  volume = 1,
+  rate = 1,
+  autoplay = true,
+  cache: StreamingFlacCacheConfig | null = null,
+) => {
   const open = assertSupported('openStream')
-  return open(url, headers, volume, rate, autoplay)
+  return open(url, headers, volume, rate, autoplay, cache)
 }
 
 export const resumeStreamingFlac = async() => assertSupported('resume')()

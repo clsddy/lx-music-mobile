@@ -17,7 +17,7 @@ import { sizeFormate } from '@/utils'
 import { confirmDialog, requestStoragePermission, toast } from '@/utils/tools'
 import { writeLyric, writePic, writeMetadata } from '@/utils/localMediaMetadata'
 import { buildLyrics } from '@/utils/lrcTools'
-import { getManualLibrary, getOnlineCache } from '@/core/mediaLibrary/runtime'
+import { getManualLibrary, getMediaRepository, getOnlineCache } from '@/core/mediaLibrary/runtime'
 import { getCanonicalIdentity, getCanonicalKeyFromIdentity } from '@/core/mediaLibrary/identity'
 import { isRejectedTextContentType } from '@/core/mediaLibrary/audioValidation'
 import type { DownloadStaging } from '@/core/mediaLibrary/types'
@@ -236,6 +236,7 @@ const runDownloadMusicToLocal = async(
   const identityKey = getCanonicalKeyFromIdentity(identity)
   const manual = await getManualLibrary()
   const onlineCache = await getOnlineCache()
+  const repository = await getMediaRepository()
   const metadata = {
     name: musicInfo.name,
     singer: musicInfo.singer,
@@ -272,6 +273,7 @@ const runDownloadMusicToLocal = async(
   let staging: DownloadStaging | null = null
 
   try {
+    await repository.waitForOnlineWrite(identityKey)
     cacheLease = await onlineCache.acquire(identity).catch(() => null)
     const ext = cacheLease?.ext ?? resolvedExt
     if (cacheLease) promotedCacheKey = cacheLease.key
@@ -416,7 +418,11 @@ export const downloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, s
   const downloadingTask = downloadingTasks.get(taskKey)
   if (downloadingTask) return downloadingTask
 
-  downloadTaskStates.set(taskKey, { ...createTaskState(musicInfo), quality: selection.quality })
+  downloadTaskStates.set(taskKey, {
+    ...createTaskState(musicInfo),
+    id: taskKey,
+    quality: selection.quality,
+  })
   notifyDownloadListUpdate()
   toast(global.i18n.t('download_start', { name: musicInfo.name }))
 
@@ -435,5 +441,7 @@ export const downloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, s
       downloadingTasks.delete(taskKey)
     })
   downloadingTasks.set(taskKey, task)
+  const repository = await getMediaRepository()
+  repository.registerManualTransfer(getCanonicalKeyFromIdentity(getCanonicalIdentity(musicInfo, selection.quality)), task)
   return task
 }

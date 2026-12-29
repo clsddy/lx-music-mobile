@@ -12,6 +12,8 @@ import type {
 
 const STORAGE_NAME = 'online-cache-v1.json'
 const MIN_UNKNOWN_RESERVATION = 256 * 1024 * 1024
+const MIN_FREE_SPACE_BYTES = 128 * 1024 * 1024
+const LOW_SPACE_THRESHOLD = MIN_FREE_SPACE_BYTES + MIN_UNKNOWN_RESERVATION
 
 interface OnlineCacheOptions {
   fs: MediaFileSystem
@@ -59,6 +61,8 @@ export class OnlineCache {
   private readonly now: () => number
   private readonly entries = new Map<string, OnlineCacheEntry>()
   private readonly reservations = new Map<string, CacheReservation>()
+  private readonly settlingReservations = new Set<string>()
+  private readonly reservationWaiters = new Map<string, Set<() => void>>()
   private readonly activeLeases = new Map<string, number>()
   private initialized = false
   private initPromise: Promise<void> | null = null
@@ -86,6 +90,7 @@ export class OnlineCache {
   private async initializeInternal() {
     this.entries.clear()
     this.reservations.clear()
+    this.settlingReservations.clear()
     const stored = await this.localStore.read<OnlineCacheManifest>(STORAGE_NAME)
     if (stored?.schemaVersion === 1 && Array.isArray(stored.entries)) {
       for (const raw of stored.entries) {
@@ -166,7 +171,26 @@ export class OnlineCache {
   }
 
   private isProtected(key: string) {
-    return (this.activeLeases.get(key) ?? 0) > 0 || this.reservations.has(key)
+    return (this.activeLeases.get(key) ?? 0) > 0 || this.reservations.has(key) || this.settlingReservations.has(key)
+  }
+
+  private notifyReservationWaiters(key: string) {
+    const waiters = this.reservationWaiters.get(key)
+    if (!waiters) return
+    this.reservationWaiters.delete(key)
+    for (const resolve of waiters) resolve()
+  }
+
+  async waitForReservation(key: string): Promise<void> {
+    if (!this.reservations.has(key) && !this.settlingReservations.has(key)) return
+    await new Promise<void>((resolve) => {
+      let waiters = this.reservationWaiters.get(key)
+      if (!waiters) {
+        waiters = new Set()
+        this.reservationWaiters.set(key, waiters)
+      }
+      waiters.add(resolve)
+    })
   }
 
   private async removeEntryFile(entry: OnlineCacheEntry) {
@@ -242,12 +266,18 @@ export class OnlineCache {
     const limit = this.getLimitBytes()
     if (limit <= 0) return null
     const key = getCanonicalKeyFromIdentity(identity)
-    if (this.entries.has(key) || this.reservations.has(key)) return null
+    if (this.entries.has(key) || this.reservations.has(key) || this.settlingReservations.has(key)) return null
     const ext = normalizeExtension(extension)
     const relativePath = getCacheRelativePath(key, ext)
     const root = await this.getRoot()
     const finalPath = `${root}/${relativePath}`
     const partPath = `${finalPath}.part`
+    const availableBytes = await this.fs.getAvailableBytes(root).catch(() => null)
+    const expectedReserve = expectedSize != null && expectedSize > 0 ? expectedSize : MIN_UNKNOWN_RESERVATION
+    if (availableBytes !== null && availableBytes < expectedReserve + MIN_FREE_SPACE_BYTES) {
+      emitMediaLibraryEvent({ type: 'cache-changed' })
+      return null
+    }
 
     let maxBytes: number
     if (expectedSize != null && Number.isSafeInteger(expectedSize) && expectedSize > 0) {
@@ -260,6 +290,10 @@ export class OnlineCache {
       if (free < desiredFree) await this.evictToFit(Math.max(desiredFree, 0), key)
       maxBytes = limit - this.usedBytes() - this.reservedBytes()
       if (maxBytes <= 0) return null
+      if (availableBytes !== null) {
+        maxBytes = Math.max(0, Math.min(maxBytes, availableBytes - MIN_FREE_SPACE_BYTES))
+        if (maxBytes <= 0) return null
+      }
     }
 
     await this.fs.mkdirp(finalPath.substring(0, finalPath.lastIndexOf('/')))
@@ -275,6 +309,7 @@ export class OnlineCache {
     }
     this.reservations.set(key, reservation)
     return {
+      transferId: `${this.now()}-${Math.random().toString(36).slice(2)}`,
       key,
       partPath,
       finalPath,
@@ -288,6 +323,7 @@ export class OnlineCache {
     const reservation = this.reservations.get(key)
     if (!reservation) return null
     this.reservations.delete(key)
+    this.settlingReservations.add(key)
     try {
       const stat = await this.fs.stat(reservation.finalPath)
       if (!stat.isFile || stat.size <= 0 || stat.size > reservation.maxBytes || stat.size !== size) {
@@ -325,6 +361,9 @@ export class OnlineCache {
       await this.fs.unlink(reservation.finalPath).catch(() => {})
       await this.persist()
       return null
+    } finally {
+      this.settlingReservations.delete(key)
+      this.notifyReservationWaiters(key)
     }
   }
 
@@ -332,13 +371,17 @@ export class OnlineCache {
     const reservation = this.reservations.get(key)
     if (!reservation) return
     this.reservations.delete(key)
-    await this.fs.unlink(reservation.partPath).catch(() => {})
-    await this.fs.unlink(reservation.finalPath).catch(() => {})
-    await this.persist()
+    try {
+      await this.fs.unlink(reservation.partPath).catch(() => {})
+      await this.fs.unlink(reservation.finalPath).catch(() => {})
+      await this.persist()
+    } finally {
+      this.notifyReservationWaiters(key)
+    }
   }
 
   hasReservation(key: string) {
-    return this.reservations.has(key)
+    return this.reservations.has(key) || this.settlingReservations.has(key)
   }
 
   hasEntry(identity: CanonicalIdentity) {
@@ -418,11 +461,14 @@ export class OnlineCache {
 
   async getUsage(): Promise<OnlineCacheUsage> {
     await this.initialize()
+    const availableBytes = await this.fs.getAvailableBytes(await this.getRoot()).catch(() => null)
     return {
       usedBytes: this.usedBytes(),
       reservedBytes: this.reservedBytes(),
       limitBytes: Math.max(0, this.getLimitBytes()),
       entryCount: this.entries.size,
+      availableBytes,
+      lowSpace: availableBytes !== null && availableBytes < LOW_SPACE_THRESHOLD,
     }
   }
 }

@@ -451,7 +451,12 @@ static NSArray<NSString *> *LXCacheDirectories(void) {
 
 static BOOL LXShouldSkipManagedCacheEntry(NSString *relativePath) {
   if (!relativePath.length) return NO;
-  return [relativePath isEqualToString:@"TrackPlayer"] || [relativePath hasPrefix:@"TrackPlayer/"];
+  return [relativePath isEqualToString:@"TrackPlayer"] ||
+    [relativePath hasPrefix:@"TrackPlayer/"] ||
+    [relativePath isEqualToString:@"lxmusic"] ||
+    [relativePath hasPrefix:@"lxmusic/"] ||
+    [relativePath isEqualToString:@"lxmusic/online"] ||
+    [relativePath hasPrefix:@"lxmusic/online/"];
 }
 
 static unsigned long long LXDirectorySize(NSString *directoryPath) {
@@ -2264,6 +2269,44 @@ RCT_REMAP_METHOD(updateEqualizerConfig, updateEqualizerConfig:(NSDictionary *)co
 
 @end
 
+static NSString *LXHTTPHeader(NSHTTPURLResponse *response, NSString *name) {
+  if (![response isKindOfClass:[NSHTTPURLResponse class]] || name.length == 0) return nil;
+  for (NSString *key in response.allHeaderFields) {
+    if ([key isKindOfClass:[NSString class]] && [key caseInsensitiveCompare:name] == NSOrderedSame) {
+      id value = response.allHeaderFields[key];
+      return [value isKindOfClass:[NSString class]] ? value : [value description];
+    }
+  }
+  return nil;
+}
+
+static BOOL LXParsePositiveContentLength(NSString *value, int64_t *result) {
+  if (![value isKindOfClass:[NSString class]] || value.length == 0) return NO;
+  NSString *trimmed = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  NSScanner *scanner = [NSScanner scannerWithString:trimmed];
+  long long parsed = 0;
+  if (![scanner scanLongLong:&parsed] || !scanner.isAtEnd || parsed <= 0) return NO;
+  if (result != NULL) *result = (int64_t)parsed;
+  return YES;
+}
+
+static NSString *LXOnlineCacheDirectoryPath(void) {
+  NSString *cachePath = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+  return cachePath.length ? [cachePath stringByAppendingPathComponent:@"lxmusic/online"] : nil;
+}
+
+static BOOL LXIsValidNativeFlacCachePath(NSString *partPath, NSString *finalPath, int64_t maxBytes) {
+  NSString *root = LXOnlineCacheDirectoryPath();
+  if (!root.length || maxBytes <= 0) return NO;
+  if (![finalPath isKindOfClass:[NSString class]] || ![partPath isKindOfClass:[NSString class]]) return NO;
+  NSString *rootPrefix = [root stringByAppendingString:@"/"];
+  if (![finalPath hasPrefix:rootPrefix]) return NO;
+  if (![partPath isEqualToString:[finalPath stringByAppendingString:@".part"]]) return NO;
+  if (![[finalPath.pathExtension lowercaseString] isEqualToString:@"flac"]) return NO;
+  if ([finalPath containsString:@"/../"] || [partPath containsString:@"/../"]) return NO;
+  return YES;
+}
+
 @interface StreamingFlacPlayerModule : RCTEventEmitter<RCTBridgeModule, NSURLSessionDataDelegate>
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, strong) NSURLSessionDataTask *task;
@@ -2313,6 +2356,24 @@ RCT_REMAP_METHOD(updateEqualizerConfig, updateEqualizerConfig:(NSDictionary *)co
 @property (nonatomic, assign) float pannerPhase;
 @property (nonatomic, assign) BOOL seekRequested;
 @property (nonatomic, assign) BOOL seekInProgress;
+@property (nonatomic, copy) NSString *cacheTransferId;
+@property (nonatomic, copy) NSString *cacheKey;
+@property (nonatomic, copy) NSString *cachePartPath;
+@property (nonatomic, copy) NSString *cacheFinalPath;
+@property (nonatomic, strong) NSFileHandle *cacheFileHandle;
+@property (nonatomic, strong) NSMutableData *cachePendingData;
+@property (nonatomic, assign) int64_t cacheMaxBytes;
+@property (nonatomic, assign) int64_t cacheBytesWritten;
+@property (nonatomic, assign) int64_t cacheExpectedLength;
+@property (nonatomic, assign) BOOL cacheEnabled;
+@property (nonatomic, assign) BOOL cacheResponseValidated;
+@property (nonatomic, assign) BOOL cacheHeaderValidated;
+@property (nonatomic, assign) BOOL cacheNetworkCompleted;
+@property (nonatomic, assign) BOOL cacheDecoderCompleted;
+@property (nonatomic, assign) BOOL cacheDecodeValid;
+@property (nonatomic, assign) BOOL cacheFinalized;
+@property (nonatomic, assign) BOOL cacheTerminal;
+@property (nonatomic, assign) BOOL cacheStarted;
 #if LX_HAS_LIBFLAC
 @property (nonatomic, assign) FLAC__StreamDecoder *decoder;
 #endif
@@ -2450,6 +2511,221 @@ RCT_EXPORT_MODULE();
   [self emitEventWithType:@"warning" body:payload];
 }
 
+- (void)emitCacheEventStatus:(NSString *)status transferId:(NSString *)transferId key:(NSString *)key size:(int64_t)size path:(NSString *)path reason:(NSString *)reason {
+  if (!self.hasListeners || key.length == 0) return;
+  NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:@{
+    @"transferId": transferId ?: @"",
+    @"key": key,
+    @"status": status ?: @"failed",
+  }];
+  if (size > 0) payload[@"size"] = @(size);
+  if (path.length) payload[@"path"] = path;
+  if (reason.length) payload[@"reason"] = reason;
+  [self emitEventWithType:@"cache" body:payload];
+}
+
+- (BOOL)writeCacheBytesLocked:(NSData *)data {
+  if (data.length == 0) return YES;
+  if (self.cacheFileHandle == nil) return NO;
+  @try {
+    [self.cacheFileHandle writeData:data];
+    self.cacheBytesWritten += (int64_t)data.length;
+    return YES;
+  } @catch (NSException *exception) {
+    (void)exception;
+    return NO;
+  }
+}
+
+- (void)abortCacheWriteWithReason:(NSString *)reason {
+  NSString *key = nil;
+  NSString *transferId = nil;
+  NSString *partPath = nil;
+  BOOL started = NO;
+  BOOL emit = NO;
+  NSString *normalizedReason = reason.length ? reason : @"failed";
+  @synchronized(self) {
+    if (self.cacheTerminal) return;
+    self.cacheTerminal = YES;
+    self.cacheEnabled = NO;
+    key = self.cacheKey;
+    transferId = self.cacheTransferId;
+    partPath = self.cachePartPath;
+    started = self.cacheStarted;
+    emit = key.length > 0;
+    [self.cacheFileHandle closeFile];
+    self.cacheFileHandle = nil;
+    self.cachePendingData = nil;
+    if (started && partPath.length) {
+      [[NSFileManager defaultManager] removeItemAtPath:partPath error:nil];
+    }
+  }
+  if (emit) {
+    NSString *status = [normalizedReason isEqualToString:@"cancelled"] ? @"cancelled" : @"failed";
+    [self emitCacheEventStatus:status transferId:transferId key:key size:0 path:nil reason:normalizedReason];
+  }
+}
+
+- (void)resetCacheState {
+  [self abortCacheWriteWithReason:@"reset"];
+  @synchronized(self) {
+    self.cacheTransferId = nil;
+    self.cacheKey = nil;
+    self.cachePartPath = nil;
+    self.cacheFinalPath = nil;
+    self.cacheFileHandle = nil;
+    self.cachePendingData = nil;
+    self.cacheMaxBytes = 0;
+    self.cacheBytesWritten = 0;
+    self.cacheExpectedLength = 0;
+    self.cacheEnabled = NO;
+    self.cacheResponseValidated = NO;
+    self.cacheHeaderValidated = NO;
+    self.cacheNetworkCompleted = NO;
+    self.cacheDecoderCompleted = NO;
+    self.cacheDecodeValid = NO;
+    self.cacheFinalized = NO;
+    self.cacheTerminal = NO;
+    self.cacheStarted = NO;
+  }
+}
+
+- (void)prepareCacheWriteWithConfig:(NSDictionary *)config {
+  if (![config isKindOfClass:[NSDictionary class]]) return;
+  NSString *key = [config[@"key"] isKindOfClass:[NSString class]] ? config[@"key"] : nil;
+  NSString *transferId = [config[@"transferId"] isKindOfClass:[NSString class]] ? config[@"transferId"] : nil;
+  NSString *partPath = [config[@"partPath"] isKindOfClass:[NSString class]] ? config[@"partPath"] : nil;
+  NSString *finalPath = [config[@"finalPath"] isKindOfClass:[NSString class]] ? config[@"finalPath"] : nil;
+  NSNumber *maxBytesNumber = [config[@"maxBytes"] isKindOfClass:[NSNumber class]] ? config[@"maxBytes"] : nil;
+  int64_t maxBytes = maxBytesNumber.longLongValue;
+  if (key.length == 0 || transferId.length == 0 || !LXIsValidNativeFlacCachePath(partPath, finalPath, maxBytes)) {
+    if (key.length > 0) [self emitCacheEventStatus:@"failed" transferId:transferId key:key size:0 path:nil reason:@"invalid_cache_config"];
+    return;
+  }
+
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  NSString *directory = partPath.stringByDeletingLastPathComponent;
+  NSError *directoryError = nil;
+  if (![fileManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+    [self emitCacheEventStatus:@"failed" transferId:transferId key:key size:0 path:nil reason:@"cache_directory_failed"];
+    return;
+  }
+  [fileManager removeItemAtPath:partPath error:nil];
+  if (![fileManager createFileAtPath:partPath contents:nil attributes:nil]) {
+    [self emitCacheEventStatus:@"failed" transferId:transferId key:key size:0 path:nil reason:@"cache_file_create_failed"];
+    return;
+  }
+  NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:partPath];
+  if (handle == nil) {
+    [fileManager removeItemAtPath:partPath error:nil];
+    [self emitCacheEventStatus:@"failed" transferId:transferId key:key size:0 path:nil reason:@"cache_file_open_failed"];
+    return;
+  }
+  @synchronized(self) {
+    self.cacheTransferId = transferId;
+    self.cacheKey = key;
+    self.cachePartPath = partPath;
+    self.cacheFinalPath = finalPath;
+    self.cacheFileHandle = handle;
+    self.cachePendingData = [NSMutableData data];
+    self.cacheMaxBytes = maxBytes;
+    self.cacheEnabled = YES;
+    self.cacheStarted = YES;
+    self.cacheTerminal = NO;
+  }
+}
+
+- (void)appendCacheData:(NSData *)data {
+  if (data.length == 0) return;
+  NSString *failureReason = nil;
+  @synchronized(self) {
+    if (!self.cacheEnabled || self.cacheTerminal || !self.cacheResponseValidated) return;
+    int64_t projected = self.cacheBytesWritten + (int64_t)self.cachePendingData.length + (int64_t)data.length;
+    if (projected > self.cacheMaxBytes || (self.cacheExpectedLength > 0 && projected > self.cacheExpectedLength)) {
+      failureReason = @"size_limit_exceeded";
+    } else if (!self.cacheHeaderValidated) {
+      [self.cachePendingData appendData:data];
+      if (self.cachePendingData.length >= 4) {
+        const uint8_t *bytes = (const uint8_t *)self.cachePendingData.bytes;
+        if (bytes[0] != 'f' || bytes[1] != 'L' || bytes[2] != 'a' || bytes[3] != 'C') {
+          failureReason = @"invalid_flac_header";
+        } else if (![self writeCacheBytesLocked:self.cachePendingData]) {
+          failureReason = @"cache_write_failed";
+        } else {
+          self.cachePendingData = [NSMutableData data];
+          self.cacheHeaderValidated = YES;
+        }
+      }
+    } else if (![self writeCacheBytesLocked:data]) {
+      failureReason = @"cache_write_failed";
+    }
+  }
+  if (failureReason.length) [self abortCacheWriteWithReason:failureReason];
+}
+
+- (void)tryFinalizeCacheWrite {
+  NSString *transferId = nil;
+  NSString *key = nil;
+  NSString *partPath = nil;
+  NSString *finalPath = nil;
+  int64_t size = 0;
+  NSString *failureReason = nil;
+  @synchronized(self) {
+    if (!self.cacheEnabled || self.cacheTerminal || self.cacheFinalized) return;
+    if (self.streamError != nil || self.stopRequested) {
+      failureReason = @"stream_error";
+    } else if (self.cacheNetworkCompleted &&
+               (!self.cacheResponseValidated || !self.cacheHeaderValidated || self.cacheExpectedLength <= 0)) {
+      failureReason = @"incomplete_cache_response";
+    } else if (!self.cacheNetworkCompleted || !self.cacheResponseValidated || !self.cacheHeaderValidated ||
+               !self.cacheDecoderCompleted || !self.cacheDecodeValid) {
+      return;
+    } else {
+      int64_t total = self.cacheBytesWritten + (int64_t)self.cachePendingData.length;
+      if (self.cacheExpectedLength <= 0 || total <= 0 || total != self.cacheExpectedLength || total > self.cacheMaxBytes) {
+        failureReason = @"size_mismatch";
+      } else {
+        key = self.cacheKey;
+        transferId = self.cacheTransferId;
+        partPath = self.cachePartPath;
+        finalPath = self.cacheFinalPath;
+        size = total;
+      }
+    }
+    if (!failureReason.length) {
+      @try {
+        [self.cacheFileHandle synchronizeFile];
+        [self.cacheFileHandle closeFile];
+      } @catch (NSException *exception) {
+        (void)exception;
+        failureReason = @"cache_close_failed";
+      }
+      self.cacheFileHandle = nil;
+      if (!failureReason.length) {
+        NSFileManager *fileManager = [NSFileManager defaultManager];
+        if ([fileManager fileExistsAtPath:finalPath]) {
+          failureReason = @"cache_target_exists";
+        } else if (![fileManager moveItemAtPath:partPath toPath:finalPath error:nil]) {
+          failureReason = @"cache_publish_failed";
+        } else {
+          NSURL *finalURL = [NSURL fileURLWithPath:finalPath];
+          [finalURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+        }
+      }
+    }
+    if (!failureReason.length) {
+      self.cacheFinalized = YES;
+      self.cacheTerminal = YES;
+      self.cacheEnabled = NO;
+    }
+  }
+  if (failureReason.length) {
+    [self abortCacheWriteWithReason:failureReason];
+    return;
+  }
+  [self emitCacheEventStatus:@"completed" transferId:transferId key:key size:size path:finalPath reason:nil];
+}
+
 - (BOOL)prepareAudioSession:(NSError **)error {
   AVAudioSession *session = [AVAudioSession sharedInstance];
   if (@available(iOS 13.0, *)) {
@@ -2542,6 +2818,7 @@ RCT_EXPORT_MODULE();
 }
 
 - (void)resetStreamingState {
+  [self resetCacheState];
   self.streamData = [NSMutableData data];
   self.readOffset = 0;
   self.streamError = nil;
@@ -3222,12 +3499,14 @@ RCT_EXPORT_MODULE();
 #if !LX_HAS_LIBFLAC
   self.streamError = LXError(@"streaming_flac_decoder", @"libFLAC is not available");
   [self emitErrorMessage:self.streamError.localizedDescription];
+  [self abortCacheWriteWithReason:@"decoder_unavailable"];
 #else
   dispatch_async(self.decoderQueue, ^{
     self.decoder = FLAC__stream_decoder_new();
     if (self.decoder == NULL) {
       self.streamError = LXError(@"streaming_flac_decoder", @"Failed to create FLAC decoder");
       [self emitErrorMessage:self.streamError.localizedDescription];
+      [self abortCacheWriteWithReason:@"decoder_unavailable"];
       return;
     }
 
@@ -3247,6 +3526,7 @@ RCT_EXPORT_MODULE();
     if (initStatus != FLAC__STREAM_DECODER_INIT_STATUS_OK) {
       self.streamError = LXError(@"streaming_flac_init", [NSString stringWithFormat:@"FLAC decoder init failed: %d", initStatus]);
       [self emitErrorMessage:self.streamError.localizedDescription];
+      [self abortCacheWriteWithReason:@"decoder_init_failed"];
       FLAC__stream_decoder_delete(self.decoder);
       self.decoder = NULL;
       return;
@@ -3258,17 +3538,36 @@ RCT_EXPORT_MODULE();
         if (!self.stopRequested && self.streamError == nil) {
           self.streamError = LXError(@"streaming_flac_decode", @"FLAC decoder failed during processing");
           [self emitErrorMessage:self.streamError.localizedDescription];
+          [self abortCacheWriteWithReason:@"decoder_failed"];
         }
         break;
       }
       [self waitForBufferCapacityIfNeeded];
       if (self.totalSamples > 0 && self.decodedFramesCursor >= self.totalSamples) {
-        [self finishStreamDownloadIfNeeded];
+        BOOL cacheActive = NO;
+        @synchronized(self) {
+          cacheActive = self.cacheEnabled && !self.cacheTerminal;
+          if (cacheActive) self.cacheDecoderCompleted = YES;
+        }
+        if (cacheActive) {
+          [self tryFinalizeCacheWrite];
+        } else {
+          [self finishStreamDownloadIfNeeded];
+        }
         break;
       }
       if (FLAC__stream_decoder_get_state(self.decoder) == FLAC__STREAM_DECODER_END_OF_STREAM) {
-        self.downloadCompleted = YES;
-        _streamFinished.store(true, std::memory_order_release);
+        BOOL cacheActive = NO;
+        @synchronized(self) {
+          cacheActive = self.cacheEnabled && !self.cacheTerminal;
+          if (cacheActive) self.cacheDecoderCompleted = YES;
+        }
+        if (cacheActive) {
+          [self tryFinalizeCacheWrite];
+        } else {
+          self.downloadCompleted = YES;
+          _streamFinished.store(true, std::memory_order_release);
+        }
         break;
       }
     }
@@ -3295,6 +3594,7 @@ RCT_EXPORT_MODULE();
 }
 
 - (void)stopStreamingInternal:(BOOL)resetAudio {
+  [self abortCacheWriteWithReason:@"cancelled"];
   self.stopRequested = YES;
   _stopRequestedFlag.store(true, std::memory_order_release);
   [self.streamCondition lock];
@@ -3344,7 +3644,7 @@ RCT_EXPORT_MODULE();
   [self startDecoderLoop];
 }
 
-RCT_REMAP_METHOD(openStream, openStream:(NSString *)urlString headers:(NSDictionary *)headers volume:(nonnull NSNumber *)volume rate:(nonnull NSNumber *)rate autoplay:(nonnull NSNumber *)autoplay resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+RCT_REMAP_METHOD(openStream, openStream:(NSString *)urlString headers:(NSDictionary *)headers volume:(nonnull NSNumber *)volume rate:(nonnull NSNumber *)rate autoplay:(nonnull NSNumber *)autoplay cache:(NSDictionary *)cache resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (![urlString isKindOfClass:[NSString class]] || urlString.length == 0) {
       NSError *error = LXError(@"streaming_flac_url", @"Missing FLAC stream url");
@@ -3385,6 +3685,12 @@ RCT_REMAP_METHOD(openStream, openStream:(NSString *)urlString headers:(NSDiction
         if (value.length) [request setValue:value forHTTPHeaderField:key];
       }
     }
+    [self prepareCacheWriteWithConfig:cache];
+    BOOL cacheActive = NO;
+    @synchronized(self) {
+      cacheActive = self.cacheEnabled && !self.cacheTerminal;
+    }
+    if (cacheActive) [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
 
     NSOperationQueue *delegateQueue = [[NSOperationQueue alloc] init];
     delegateQueue.maxConcurrentOperationCount = 1;
@@ -3548,11 +3854,48 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
     return;
   }
   int64_t expectedContentLength = response.expectedContentLength;
-  if (expectedContentLength <= 0 && [response isKindOfClass:[NSHTTPURLResponse class]]) {
-    id contentLengthValue = [((NSHTTPURLResponse *)response) allHeaderFields][@"Content-Length"];
-    if ([contentLengthValue isKindOfClass:[NSString class]]) expectedContentLength = [contentLengthValue longLongValue];
+  if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+    int64_t parsedContentLength = 0;
+    if (LXParsePositiveContentLength(LXHTTPHeader((NSHTTPURLResponse *)response, @"Content-Length"), &parsedContentLength)) {
+      expectedContentLength = parsedContentLength;
+    }
   }
   self.expectedContentLength = expectedContentLength > 0 ? expectedContentLength : -1;
+
+  NSString *cacheFailure = nil;
+  @synchronized(self) {
+    if (self.cacheEnabled && !self.cacheTerminal) {
+      NSHTTPURLResponse *httpResponse = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+      NSString *contentEncoding = LXHTTPHeader(httpResponse, @"Content-Encoding");
+      NSString *contentRange = LXHTTPHeader(httpResponse, @"Content-Range");
+      NSString *contentType = [[LXHTTPHeader(httpResponse, @"Content-Type") ?: @"" lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+      int64_t contentLength = 0;
+      BOOL parsedLength = LXParsePositiveContentLength(LXHTTPHeader(httpResponse, @"Content-Length"), &contentLength);
+      BOOL encodingIsIdentity = contentEncoding.length == 0 || [contentEncoding caseInsensitiveCompare:@"identity"] == NSOrderedSame;
+      BOOL rejectedText = [contentType hasPrefix:@"text/"] || [contentType hasPrefix:@"application/json"] || [contentType hasPrefix:@"application/xml"];
+      BOOL valid = httpResponse != nil &&
+        httpResponse.statusCode == 200 &&
+        contentRange.length == 0 &&
+        encodingIsIdentity &&
+        !rejectedText &&
+        parsedLength &&
+        contentLength <= self.cacheMaxBytes;
+      if (valid) {
+        self.cacheExpectedLength = contentLength;
+        self.cacheResponseValidated = YES;
+      } else {
+        if (httpResponse == nil) cacheFailure = @"missing_http_response";
+        else if (httpResponse.statusCode != 200) cacheFailure = @"non_200_response";
+        else if (contentRange.length > 0) cacheFailure = @"range_response";
+        else if (!encodingIsIdentity) cacheFailure = @"content_encoding";
+        else if (rejectedText) cacheFailure = @"text_response";
+        else if (!parsedLength) cacheFailure = @"unknown_length";
+        else if (contentLength > self.cacheMaxBytes) cacheFailure = @"cache_limit";
+        else cacheFailure = @"response_invalid";
+      }
+    }
+  }
+  if (cacheFailure.length) [self abortCacheWriteWithReason:cacheFailure];
   completionHandler(NSURLSessionResponseAllow);
 }
 
@@ -3563,10 +3906,19 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
   [self.streamData appendData:data];
   [self.streamCondition broadcast];
   [self.streamCondition unlock];
+  [self appendCacheData:data];
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
   if (![self isCurrentStreamSession:session task:task]) return;
+  if (error != nil) {
+    [self abortCacheWriteWithReason:(error.code == NSURLErrorCancelled ? @"cancelled" : @"network_error")];
+  } else {
+    @synchronized(self) {
+      if (self.cacheEnabled && !self.cacheTerminal) self.cacheNetworkCompleted = YES;
+    }
+    [self tryFinalizeCacheWrite];
+  }
   [self.streamCondition lock];
   if (error != nil && error.code != NSURLErrorCancelled) {
     self.streamError = error;
@@ -3576,6 +3928,25 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
   _streamFinished.store(true, std::memory_order_release);
   [self.streamCondition broadcast];
   [self.streamCondition unlock];
+
+  dispatch_async(self.renderQueue, ^{
+    BOOL cachePending = NO;
+    @synchronized(self) {
+      cachePending = self.cacheEnabled && !self.cacheTerminal;
+    }
+    if (cachePending) return;
+    if (self.streamError == nil && self.downloadCompleted && [self currentQueuedFrameCountLocked] == 0 && !self.stopRequested &&
+        !_endedNotificationScheduled.exchange(true, std::memory_order_acq_rel)) {
+      self.lastKnownPosition = [self currentPlaybackPositionLocked];
+      self.playbackStarted = NO;
+      self.currentState = @"stopped";
+      [self emitEventWithType:@"ended" body:@{
+        @"state": @"stopped",
+        @"position": @(self.lastKnownPosition),
+        @"duration": @(self.duration),
+      }];
+    }
+  });
 }
 
 #if LX_HAS_LIBFLAC
@@ -3615,6 +3986,12 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
   self.duration = streamInfo->total_samples > 0 && streamInfo->sample_rate > 0
     ? (double)streamInfo->total_samples / streamInfo->sample_rate
     : 0;
+  BOOL decodeValid = streamInfo->sample_rate > 0 && streamInfo->channels > 0 && streamInfo->channels <= 8 &&
+    streamInfo->bits_per_sample >= 4 && streamInfo->bits_per_sample <= 32 && streamInfo->total_samples > 0;
+  @synchronized(self) {
+    self.cacheDecodeValid = decodeValid;
+  }
+  if (!decodeValid) [self abortCacheWriteWithReason:@"invalid_flac_streaminfo"];
   [self configureAudioGraphWithSampleRate:self.sampleRate channels:self.channels bitsPerSample:self.bitsPerSample];
 }
 
@@ -3647,6 +4024,7 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
     self.lastKnownPosition = [self currentPlaybackPositionLocked];
   });
   if (status == FLAC__STREAM_DECODER_ERROR_STATUS_LOST_SYNC) {
+    [self abortCacheWriteWithReason:@"decoder_lost_sync"];
     if (self.totalSamples > 0 && self.decodedFramesCursor >= self.totalSamples) return;
     [self emitWarningMessage:[NSString stringWithFormat:@"FLAC decoder warning: %@ (%d)", statusName, status]
                         code:@(status)
@@ -3655,6 +4033,7 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
   }
   self.streamError = LXError(@"streaming_flac_decode", [NSString stringWithFormat:@"FLAC decoder error: %@ (%d)", statusName, status]);
   [self emitErrorMessage:self.streamError.localizedDescription];
+  [self abortCacheWriteWithReason:@"decoder_error"];
   [self.streamCondition lock];
   [self.streamCondition broadcast];
   [self.streamCondition unlock];
@@ -4046,7 +4425,22 @@ static NSString *LXMediaMetadataSidecarPath(NSString *filePath) {
   return [filePath stringByAppendingString:@".lxmeta.json"];
 }
 
+static NSDictionary *LXReadJSONFile(NSString *path);
+
 static NSString *LXMediaLyricSidecarPath(NSString *filePath) {
+  NSDictionary *sidecar = LXReadJSONFile(LXMediaMetadataSidecarPath(filePath));
+  NSDictionary *sidecarGroup = [sidecar[@"sidecarGroup"] isKindOfClass:[NSDictionary class]] ? sidecar[@"sidecarGroup"] : nil;
+  NSString *stableName = [sidecarGroup[@"lyric"] isKindOfClass:[NSString class]] ? sidecarGroup[@"lyric"] : nil;
+  NSString *audioBaseName = filePath.lastPathComponent.stringByDeletingPathExtension;
+  NSString *legacyName = [audioBaseName stringByAppendingPathExtension:@"lrc"];
+  BOOL validStableName = stableName.length > 0 &&
+    ![stableName containsString:@"/"] &&
+    ![stableName containsString:@"\\"] &&
+    [[stableName.pathExtension lowercaseString] isEqualToString:@"lrc"] &&
+    ([stableName isEqualToString:legacyName] || [stableName hasPrefix:[audioBaseName stringByAppendingString:@"."]]);
+  if (validStableName) {
+    return [filePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:stableName];
+  }
   NSString *basePath = [filePath stringByDeletingPathExtension];
   return [basePath stringByAppendingPathExtension:@"lrc"];
 }
@@ -4077,6 +4471,759 @@ static BOOL LXWriteJSONFile(NSString *path, NSDictionary *json, NSError **error)
   if (!data) return NO;
   return [data writeToFile:path options:NSDataWritingAtomic error:error];
 }
+
+static NSString *LXDocumentRootStateDirectory(void) {
+  NSArray<NSURL *> *urls = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask];
+  NSURL *base = urls.firstObject;
+  return base != nil ? [[base URLByAppendingPathComponent:@"lxmusic" isDirectory:YES] path] : nil;
+}
+
+static NSString *LXDocumentRootStatePath(void) {
+  NSString *directory = LXDocumentRootStateDirectory();
+  return directory.length ? [directory stringByAppendingPathComponent:@"document-root-v1.json"] : nil;
+}
+
+static NSDictionary *LXReadDocumentRootState(void) {
+  NSString *path = LXDocumentRootStatePath();
+  if (!path.length) return @{};
+  return LXReadJSONFile(path) ?: @{};
+}
+
+static BOOL LXWriteDocumentRootState(NSDictionary *state, NSError **error) {
+  NSString *directory = LXDocumentRootStateDirectory();
+  if (!directory.length) {
+    if (error != NULL) *error = LXError(@"document_root_state", @"Application Support directory is unavailable");
+    return NO;
+  }
+  NSError *directoryError = nil;
+  if (![[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+    if (error != NULL) *error = directoryError;
+    return NO;
+  }
+  return LXWriteJSONFile(LXDocumentRootStatePath(), state, error);
+}
+
+static NSString *LXDocumentRootId(NSURL *rootURL) {
+  return LXSHA1(rootURL.path ?: @"");
+}
+
+static NSURL *LXResolveDocumentRootURL(BOOL *isStale, NSDictionary **stateOut, NSError **error) {
+  NSDictionary *state = LXReadDocumentRootState();
+  NSString *bookmark = [state[@"bookmark"] isKindOfClass:[NSString class]] ? state[@"bookmark"] : nil;
+  if (!bookmark.length) {
+    if (error != NULL) *error = LXError(@"root_not_configured", @"No external download folder has been selected");
+    return nil;
+  }
+  NSData *bookmarkData = LXBase64Decode(bookmark);
+  if (!bookmarkData.length) {
+    if (error != NULL) *error = LXError(@"root_bookmark_invalid", @"The saved folder bookmark is invalid");
+    return nil;
+  }
+
+  BOOL stale = NO;
+  NSError *resolveError = nil;
+  NSURL *url = [NSURL URLByResolvingBookmarkData:bookmarkData
+                                        options:NSURLBookmarkResolutionWithoutUI
+                                  relativeToURL:nil
+                            bookmarkDataIsStale:&stale
+                                          error:&resolveError];
+  if (url == nil) {
+    if (error != NULL) *error = resolveError ?: LXError(@"root_unavailable", @"The external download folder is unavailable");
+    return nil;
+  }
+  if (isStale != NULL) *isStale = stale;
+  if (stateOut != NULL) *stateOut = state;
+
+  if (stale) {
+    BOOL started = [url startAccessingSecurityScopedResource];
+    NSError *bookmarkError = nil;
+    NSData *bookmarkData = [url bookmarkDataWithOptions:NSURLBookmarkCreationMinimalBookmark
+                        includingResourceValuesForKeys:nil
+                                         relativeToURL:nil
+                                                 error:&bookmarkError];
+    if (started) [url stopAccessingSecurityScopedResource];
+    if (bookmarkData.length) {
+      NSMutableDictionary *updated = [state mutableCopy] ?: [NSMutableDictionary dictionary];
+      updated[@"version"] = @1;
+      updated[@"bookmark"] = LXBase64Encode(bookmarkData);
+      updated[@"displayName"] = url.lastPathComponent ?: @"";
+      updated[@"pathHint"] = url.path ?: @"";
+      updated[@"rootId"] = LXDocumentRootId(url);
+      LXWriteDocumentRootState(updated, NULL);
+      if (stateOut != NULL) *stateOut = updated;
+    }
+  }
+  return url;
+}
+
+static NSDictionary *LXDocumentRootStatus(void) {
+  NSDictionary *state = LXReadDocumentRootState();
+  NSString *bookmark = [state[@"bookmark"] isKindOfClass:[NSString class]] ? state[@"bookmark"] : nil;
+  if (!bookmark.length) {
+    return @{
+      @"configured": @NO,
+      @"available": @NO,
+      @"stale": @NO,
+      @"displayName": @"",
+      @"pathHint": @"",
+      @"rootId": @"",
+    };
+  }
+
+  BOOL stale = NO;
+  NSError *error = nil;
+  NSDictionary *resolvedState = nil;
+  NSURL *url = LXResolveDocumentRootURL(&stale, &resolvedState, &error);
+  if (url == nil) {
+    return @{
+      @"configured": @YES,
+      @"available": @NO,
+      @"stale": @(stale),
+      @"displayName": [state[@"displayName"] isKindOfClass:[NSString class]] ? state[@"displayName"] : @"",
+      @"pathHint": [state[@"pathHint"] isKindOfClass:[NSString class]] ? state[@"pathHint"] : @"",
+      @"rootId": [state[@"rootId"] isKindOfClass:[NSString class]] ? state[@"rootId"] : @"",
+    };
+  }
+
+  BOOL started = [url startAccessingSecurityScopedResource];
+  BOOL isDirectory = NO;
+  BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:url.path isDirectory:&isDirectory];
+  if (started) [url stopAccessingSecurityScopedResource];
+  NSDictionary *finalState = resolvedState ?: state;
+  return @{
+    @"configured": @YES,
+    @"available": @(exists && isDirectory),
+    @"stale": @(stale),
+    @"displayName": [finalState[@"displayName"] isKindOfClass:[NSString class]] && [finalState[@"displayName"] length]
+      ? finalState[@"displayName"]
+      : (url.lastPathComponent ?: @""),
+    @"pathHint": url.path ?: ([finalState[@"pathHint"] isKindOfClass:[NSString class]] ? finalState[@"pathHint"] : @""),
+    @"rootId": LXDocumentRootId(url),
+  };
+}
+
+static NSString *LXValidatedDocumentRelativePath(NSString *path) {
+  if (![path isKindOfClass:[NSString class]] || path.length == 0) return nil;
+  if ([path hasPrefix:@"/"] || [path containsString:@"\\"] || [path containsString:@"\0"]) return nil;
+  for (NSString *component in [path componentsSeparatedByString:@"/"]) {
+    if (!component.length || [component isEqualToString:@"."] || [component isEqualToString:@".."]) return nil;
+  }
+  return path;
+}
+
+static NSURL *LXDocumentAppRootURL(NSURL *rootURL) {
+  return [rootURL URLByAppendingPathComponent:@"lxmusic" isDirectory:YES];
+}
+
+static BOOL LXEnsureDocumentRootLayout(NSURL *rootURL, NSURL **appRootURLOut, NSError **error) {
+  NSURL *appRootURL = LXDocumentAppRootURL(rootURL);
+  NSURL *metadataURL = [appRootURL URLByAppendingPathComponent:@".lxmusic" isDirectory:YES];
+  if (appRootURLOut != NULL) *appRootURLOut = appRootURL;
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  if (![fileManager createDirectoryAtURL:appRootURL withIntermediateDirectories:YES attributes:nil error:error]) return NO;
+  if (![fileManager createDirectoryAtURL:metadataURL withIntermediateDirectories:YES attributes:nil error:error]) return NO;
+  return YES;
+}
+
+typedef BOOL (^LXDocumentRootOperation)(NSURL *rootURL, NSURL *appRootURL, NSError **error);
+
+static BOOL LXRunDocumentRootOperation(BOOL ensureLayout, LXDocumentRootOperation operation, NSError **error) {
+  NSURL *rootURL = LXResolveDocumentRootURL(NULL, NULL, error);
+  if (rootURL == nil) return NO;
+  BOOL started = [rootURL startAccessingSecurityScopedResource];
+  NSURL *appRootURL = LXDocumentAppRootURL(rootURL);
+  if (ensureLayout) {
+    NSError *layoutError = nil;
+    if (!LXEnsureDocumentRootLayout(rootURL, &appRootURL, &layoutError)) {
+      if (started) [rootURL stopAccessingSecurityScopedResource];
+      if (error != NULL) *error = layoutError;
+      return NO;
+    }
+  } else {
+    LXEnsureDocumentRootLayout(rootURL, &appRootURL, NULL);
+  }
+  NSError *operationError = nil;
+  BOOL result = operation(rootURL, appRootURL, &operationError);
+  if (started) [rootURL stopAccessingSecurityScopedResource];
+  if (!result && error != NULL) *error = operationError;
+  return result;
+}
+
+static NSData *LXCoordinatedReadData(NSURL *url, NSError **error) {
+  __block NSData *data = nil;
+  __block NSError *coordinationError = nil;
+  __block NSError *readError = nil;
+  NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+  [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError byAccessor:^(NSURL *newURL) {
+    data = [NSData dataWithContentsOfURL:newURL options:0 error:&readError];
+  }];
+  if (error != NULL) *error = coordinationError ?: readError;
+  return data;
+}
+
+static BOOL LXCoordinatedWriteData(NSURL *url, NSData *data, NSError **error) {
+  __block BOOL success = NO;
+  __block NSError *coordinationError = nil;
+  __block NSError *writeError = nil;
+  NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+  [coordinator coordinateWritingItemAtURL:url options:NSFileCoordinatorWritingForReplacing error:&coordinationError byAccessor:^(NSURL *newURL) {
+    success = [data writeToURL:newURL options:NSDataWritingAtomic error:&writeError];
+  }];
+  if (error != NULL) *error = coordinationError ?: writeError;
+  return success && coordinationError == nil && writeError == nil;
+}
+
+static BOOL LXCoordinatedMoveOrCopy(NSURL *sourceURL, NSURL *targetURL, BOOL copy, NSError **error) {
+  __block BOOL success = NO;
+  __block NSError *sourceCoordinationError = nil;
+  __block NSError *targetCoordinationError = nil;
+  __block NSError *operationError = nil;
+  void (^writeTarget)(NSURL *) = ^(NSURL *coordinatedSourceURL) {
+    NSFileCoordinator *targetCoordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    [targetCoordinator coordinateWritingItemAtURL:targetURL options:NSFileCoordinatorWritingForReplacing error:&targetCoordinationError byAccessor:^(NSURL *coordinatedTargetURL) {
+      NSFileManager *fileManager = [NSFileManager defaultManager];
+      if (copy) {
+        success = [fileManager copyItemAtURL:coordinatedSourceURL toURL:coordinatedTargetURL error:&operationError];
+      } else {
+        success = [fileManager moveItemAtURL:coordinatedSourceURL toURL:coordinatedTargetURL error:&operationError];
+      }
+    }];
+  };
+  NSFileCoordinator *sourceCoordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+  if (copy) {
+    [sourceCoordinator coordinateReadingItemAtURL:sourceURL options:0 error:&sourceCoordinationError byAccessor:writeTarget];
+  } else {
+    [sourceCoordinator coordinateWritingItemAtURL:sourceURL options:NSFileCoordinatorWritingForMoving error:&sourceCoordinationError byAccessor:writeTarget];
+  }
+  if (error != NULL) *error = sourceCoordinationError ?: (targetCoordinationError ?: operationError);
+  return success && sourceCoordinationError == nil && targetCoordinationError == nil && operationError == nil;
+}
+
+static NSData *LXFileSHA256Digest(NSURL *url, NSError **error) {
+  NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:url.path];
+  if (handle == nil) {
+    if (error != NULL) *error = LXError(@"file_digest_open", @"Unable to open file for verification");
+    return nil;
+  }
+  CC_SHA256_CTX context;
+  CC_SHA256_Init(&context);
+  while (YES) {
+    @autoreleasepool {
+      NSData *chunk = [handle readDataOfLength:64 * 1024];
+      if (!chunk.length) break;
+      CC_SHA256_Update(&context, chunk.bytes, (CC_LONG)chunk.length);
+    }
+  }
+  [handle closeFile];
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256_Final(digest, &context);
+  return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+
+static BOOL LXIsSandboxSourcePath(NSString *path) {
+  if (![path isKindOfClass:[NSString class]] || path.length == 0) return NO;
+  NSString *home = NSHomeDirectory();
+  return home.length > 0 && [path hasPrefix:home];
+}
+
+static NSString *LXClassifyScannedFile(NSURL *url) {
+  NSString *path = url.path ?: @"";
+  NSNumber *isUbiquitous = nil;
+  [url getResourceValue:&isUbiquitous forKey:NSURLIsUbiquitousItemKey error:nil];
+  if (isUbiquitous.boolValue) {
+    NSString *downloadStatus = nil;
+    [url getResourceValue:&downloadStatus forKey:NSURLUbiquitousItemDownloadingStatusKey error:nil];
+    return [downloadStatus isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent] ? @"local" : @"placeholder";
+  }
+  if ([path containsString:@"/File Provider Storage/"]) return @"unknown";
+  return @"local";
+}
+
+@interface DocumentFolderModule : NSObject<RCTBridgeModule, UIDocumentPickerDelegate>
+@property (nonatomic, copy) RCTPromiseResolveBlock pickerResolve;
+@property (nonatomic, copy) RCTPromiseRejectBlock pickerReject;
+@property (nonatomic, strong) UIDocumentPickerViewController *pickerController;
+@property (nonatomic, assign) BOOL pickerPresenting;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *accessTokens;
+@end
+
+@implementation DocumentFolderModule
+
+RCT_EXPORT_MODULE();
+
++ (BOOL)requiresMainQueueSetup {
+  return YES;
+}
+
+- (instancetype)init {
+  self = [super init];
+  if (self != nil) {
+    _accessTokens = [NSMutableDictionary dictionary];
+  }
+  return self;
+}
+
+- (void)resetPickerState {
+  self.pickerResolve = nil;
+  self.pickerReject = nil;
+  self.pickerController = nil;
+  self.pickerPresenting = NO;
+}
+
+- (void)rejectPickerWithCode:(NSString *)code message:(NSString *)message error:(NSError *)error {
+  if (self.pickerReject != nil) self.pickerReject(code, message, error);
+  [self resetPickerState];
+}
+
+RCT_REMAP_METHOD(selectRoot, selectRootWithResolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.pickerController != nil || self.pickerPresenting) {
+      reject(@"picker_busy", @"Another picker is already active", LXError(@"picker_busy", @"Another folder picker is already active"));
+      return;
+    }
+    UIViewController *controller = LXTopViewController();
+    if (controller == nil) {
+      reject(@"picker_present", @"Unable to present folder picker", LXError(@"picker_present", @"Unable to present folder picker"));
+      return;
+    }
+    self.pickerResolve = resolve;
+    self.pickerReject = reject;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.folder" ]
+                                                                                                         inMode:UIDocumentPickerModeOpen];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    picker.modalPresentationStyle = UIModalPresentationFullScreen;
+    self.pickerPresenting = YES;
+    [controller presentViewController:picker animated:YES completion:^{
+      self.pickerController = picker;
+      self.pickerPresenting = NO;
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      if (self.pickerPresenting && self.pickerController == nil) {
+        [self rejectPickerWithCode:@"picker_present"
+                           message:@"Folder picker did not finish presenting"
+                             error:LXError(@"picker_present", @"Folder picker did not finish presenting")];
+      }
+    });
+  });
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+  [controller dismissViewControllerAnimated:YES completion:nil];
+  [self rejectPickerWithCode:@"picker_cancelled" message:@"Folder selection was cancelled" error:LXError(@"picker_cancelled", @"Folder selection was cancelled")];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+  NSURL *rootURL = urls.firstObject;
+  [controller dismissViewControllerAnimated:YES completion:nil];
+  if (rootURL == nil) {
+    [self rejectPickerWithCode:@"picker_empty" message:@"No folder was selected" error:LXError(@"picker_empty", @"No folder was selected")];
+    return;
+  }
+
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    BOOL started = [rootURL startAccessingSecurityScopedResource];
+    NSError *layoutError = nil;
+    if (!LXEnsureDocumentRootLayout(rootURL, NULL, &layoutError)) {
+      if (started) [rootURL stopAccessingSecurityScopedResource];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self rejectPickerWithCode:@"root_layout_failed" message:layoutError.localizedDescription ?: @"Failed to prepare external download folder" error:layoutError];
+      });
+      return;
+    }
+    NSError *bookmarkError = nil;
+    NSData *bookmarkData = [rootURL bookmarkDataWithOptions:NSURLBookmarkCreationMinimalBookmark
+                              includingResourceValuesForKeys:nil
+                                               relativeToURL:nil
+                                                       error:&bookmarkError];
+    if (!bookmarkData.length) {
+      if (started) [rootURL stopAccessingSecurityScopedResource];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self rejectPickerWithCode:@"root_bookmark_failed" message:bookmarkError.localizedDescription ?: @"Failed to save folder access" error:bookmarkError];
+      });
+      return;
+    }
+    NSDictionary *state = @{
+      @"version": @1,
+      @"bookmark": LXBase64Encode(bookmarkData),
+      @"displayName": rootURL.lastPathComponent ?: @"",
+      @"pathHint": rootURL.path ?: @"",
+      @"rootId": LXDocumentRootId(rootURL),
+    };
+    NSError *stateError = nil;
+    BOOL saved = LXWriteDocumentRootState(state, &stateError);
+    if (started) [rootURL stopAccessingSecurityScopedResource];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!saved) {
+        [self rejectPickerWithCode:@"root_state_failed" message:stateError.localizedDescription ?: @"Failed to save folder bookmark" error:stateError];
+        return;
+      }
+      NSDictionary *status = LXDocumentRootStatus();
+      RCTPromiseResolveBlock resolve = self.pickerResolve;
+      [self resetPickerState];
+      if (resolve != nil) resolve(status);
+    });
+  });
+}
+
+RCT_REMAP_METHOD(getRootStatus, getRootStatusWithResolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    resolve(LXDocumentRootStatus());
+  });
+}
+
+RCT_REMAP_METHOD(beginAccess, beginAccessWithResolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    NSDictionary *state = nil;
+    NSURL *rootURL = LXResolveDocumentRootURL(NULL, &state, &error);
+    if (rootURL == nil) {
+      reject(error.userInfo[@"code"] ?: @"root_unavailable", error.localizedDescription, error);
+      return;
+    }
+    BOOL started = [rootURL startAccessingSecurityScopedResource];
+    BOOL isDirectory = NO;
+    BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:rootURL.path isDirectory:&isDirectory];
+    if (!exists || !isDirectory) {
+      if (started) [rootURL stopAccessingSecurityScopedResource];
+      NSError *unavailable = LXError(@"root_unavailable", @"The selected external download folder is unavailable");
+      reject(@"root_unavailable", unavailable.localizedDescription, unavailable);
+      return;
+    }
+    NSError *layoutError = nil;
+    LXEnsureDocumentRootLayout(rootURL, NULL, &layoutError);
+    NSString *accessToken = NSUUID.UUID.UUIDString;
+    @synchronized(self) {
+      self.accessTokens[accessToken] = @{
+        @"url": rootURL,
+        @"started": @(started),
+      };
+    }
+    resolve(@{
+      @"rootPath": rootURL.path ?: @"",
+      @"appRootPath": LXDocumentAppRootURL(rootURL).path ?: @"",
+      @"displayName": [state[@"displayName"] isKindOfClass:[NSString class]] && [state[@"displayName"] length]
+        ? state[@"displayName"]
+        : (rootURL.lastPathComponent ?: @""),
+      @"rootId": LXDocumentRootId(rootURL),
+      @"accessToken": accessToken,
+    });
+  });
+}
+
+RCT_REMAP_METHOD(endAccess, endAccess:(NSString *)accessToken resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSDictionary *token = nil;
+  @synchronized(self) {
+    token = self.accessTokens[accessToken ?: @""];
+    if (token != nil) [self.accessTokens removeObjectForKey:accessToken];
+  }
+  if (token != nil) {
+    NSURL *rootURL = token[@"url"];
+    if ([token[@"started"] boolValue] && [rootURL isKindOfClass:[NSURL class]]) {
+      [rootURL stopAccessingSecurityScopedResource];
+    }
+  }
+  resolve(nil);
+}
+
+RCT_REMAP_METHOD(scanPage, scanPage:(NSString *)cursor limit:(nonnull NSNumber *)limit includeUnknown:(BOOL)includeUnknown resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSInteger pageLimit = MIN(MAX(limit.integerValue, 1), 500);
+    NSInteger offset = MAX(cursor.integerValue, 0);
+    NSError *error = nil;
+    __block NSDictionary *result = nil;
+    BOOL success = LXRunDocumentRootOperation(NO, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSArray<NSURLResourceKey> *keys = @[
+        NSURLIsDirectoryKey,
+        NSURLIsRegularFileKey,
+        NSURLFileSizeKey,
+        NSURLContentModificationDateKey,
+      ];
+      NSArray<NSURL *> *urls = [[NSFileManager defaultManager] contentsOfDirectoryAtURL:appRootURL
+                                                              includingPropertiesForKeys:keys
+                                                                                 options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                                                   error:operationError];
+      if (urls == nil) return NO;
+      urls = [urls sortedArrayUsingComparator:^NSComparisonResult(NSURL *left, NSURL *right) {
+        return [left.lastPathComponent compare:right.lastPathComponent];
+      }];
+      NSInteger end = MIN(offset + pageLimit, (NSInteger)urls.count);
+      NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+      NSInteger skipped = 0;
+      for (NSInteger index = offset; index < end; index++) {
+        NSURL *url = urls[(NSUInteger)index];
+        NSNumber *isDirectory = nil;
+        [url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:nil];
+        if (isDirectory.boolValue) continue;
+        NSString *classification = LXClassifyScannedFile(url);
+        if ([classification isEqualToString:@"placeholder"]) {
+          skipped++;
+          continue;
+        }
+        if ([classification isEqualToString:@"unknown"] && !includeUnknown) {
+          skipped++;
+          continue;
+        }
+        NSNumber *isRegular = nil;
+        [url getResourceValue:&isRegular forKey:NSURLIsRegularFileKey error:nil];
+        if (isRegular != nil && !isRegular.boolValue) continue;
+        unsigned long long size = 0;
+        double mtime = 0;
+        if ([classification isEqualToString:@"local"]) {
+          NSNumber *fileSize = nil;
+          NSDate *modificationDate = nil;
+          [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+          [url getResourceValue:&modificationDate forKey:NSURLContentModificationDateKey error:nil];
+          size = fileSize.unsignedLongLongValue;
+          mtime = modificationDate != nil ? modificationDate.timeIntervalSince1970 * 1000.0 : 0;
+        }
+        [items addObject:@{
+          @"name": url.lastPathComponent ?: @"",
+          @"relativePath": url.lastPathComponent ?: @"",
+          @"isFile": @YES,
+          @"size": @(size),
+          @"mtime": @((long long)llround(mtime)),
+          @"classification": classification,
+        }];
+      }
+      result = @{
+        @"items": items,
+        @"nextCursor": end < (NSInteger)urls.count ? @(end).stringValue : [NSNull null],
+        @"skipped": @(skipped),
+        @"total": @(urls.count),
+      };
+      return YES;
+    }, &error);
+    if (!success || result == nil) {
+      reject(error.userInfo[@"code"] ?: @"root_scan_failed", error.localizedDescription ?: @"Failed to scan external download folder", error);
+      return;
+    }
+    resolve(result);
+  });
+}
+
+RCT_REMAP_METHOD(readText, readText:(NSString *)relativePath resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *safePath = LXValidatedDocumentRelativePath(relativePath);
+  if (safePath == nil) {
+    NSError *invalid = LXError(@"root_invalid_path", @"Invalid external folder relative path");
+    reject(@"root_invalid_path", invalid.localizedDescription, invalid);
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    __block NSString *text = nil;
+    BOOL success = LXRunDocumentRootOperation(NO, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
+      if (![[NSFileManager defaultManager] fileExistsAtPath:targetURL.path]) return YES;
+      NSError *readError = nil;
+      NSData *data = LXCoordinatedReadData(targetURL, &readError);
+      if (data == nil && readError != nil) {
+        if (operationError != NULL) *operationError = readError;
+        return NO;
+      }
+      text = [[NSString alloc] initWithData:data ?: [NSData data] encoding:NSUTF8StringEncoding] ?: @"";
+      return YES;
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_read_failed", error.localizedDescription ?: @"Failed to read external folder file", error);
+      return;
+    }
+    resolve(text != nil ? text : [NSNull null]);
+  });
+}
+
+RCT_REMAP_METHOD(writeTextAtomic, writeTextAtomic:(NSString *)relativePath value:(NSString *)value resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *safePath = LXValidatedDocumentRelativePath(relativePath);
+  if (safePath == nil) {
+    NSError *invalid = LXError(@"root_invalid_path", @"Invalid external folder relative path");
+    reject(@"root_invalid_path", invalid.localizedDescription, invalid);
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    BOOL success = LXRunDocumentRootOperation(YES, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
+      NSURL *parentURL = targetURL.URLByDeletingLastPathComponent;
+      if (![[NSFileManager defaultManager] createDirectoryAtURL:parentURL withIntermediateDirectories:YES attributes:nil error:operationError]) return NO;
+      NSData *data = [(value ?: @"") dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+      return LXCoordinatedWriteData(targetURL, data, operationError);
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_write_failed", error.localizedDescription ?: @"Failed to write external folder file", error);
+      return;
+    }
+    resolve(nil);
+  });
+}
+
+RCT_REMAP_METHOD(moveItems, moveItems:(NSArray *)items mode:(NSString *)mode resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  BOOL copy = [mode isEqualToString:@"copy"];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    BOOL success = LXRunDocumentRootOperation(YES, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSMutableArray<NSDictionary *> *operations = [NSMutableArray array];
+      for (NSDictionary *item in items ?: @[]) {
+        NSString *sourcePath = [item[@"sourcePath"] isKindOfClass:[NSString class]] ? item[@"sourcePath"] : nil;
+        NSString *relativePath = LXValidatedDocumentRelativePath([item[@"destinationRelativePath"] isKindOfClass:[NSString class]] ? item[@"destinationRelativePath"] : nil);
+        if (!LXIsSandboxSourcePath(sourcePath) || relativePath == nil) {
+          if (operationError != NULL) *operationError = LXError(@"root_invalid_move", @"Invalid staged source or destination path");
+          return NO;
+        }
+        NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath];
+        NSURL *targetURL = [appRootURL URLByAppendingPathComponent:relativePath isDirectory:NO];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:sourceURL.path] || [[NSFileManager defaultManager] fileExistsAtPath:targetURL.path]) {
+          if (operationError != NULL) *operationError = LXError(@"root_target_conflict", @"A staged source is missing or the external target already exists");
+          return NO;
+        }
+        [operations addObject:@{ @"source": sourceURL, @"target": targetURL }];
+      }
+
+      NSMutableArray<NSDictionary *> *completed = [NSMutableArray array];
+      for (NSDictionary *operation in operations) {
+        NSURL *sourceURL = operation[@"source"];
+        NSURL *targetURL = operation[@"target"];
+        NSURL *parentURL = targetURL.URLByDeletingLastPathComponent;
+        if (![[NSFileManager defaultManager] createDirectoryAtURL:parentURL withIntermediateDirectories:YES attributes:nil error:operationError]) {
+          break;
+        }
+        if (!LXCoordinatedMoveOrCopy(sourceURL, targetURL, copy, operationError)) break;
+        [completed addObject:operation];
+      }
+      if (completed.count == operations.count) return YES;
+
+      NSFileManager *fileManager = [NSFileManager defaultManager];
+      for (NSDictionary *operation in completed.reverseObjectEnumerator) {
+        NSURL *sourceURL = operation[@"source"];
+        NSURL *targetURL = operation[@"target"];
+        if (copy) {
+          [fileManager removeItemAtURL:targetURL error:nil];
+        } else {
+          if ([fileManager fileExistsAtPath:targetURL.path] && ![fileManager fileExistsAtPath:sourceURL.path]) {
+            [fileManager moveItemAtURL:targetURL toURL:sourceURL error:nil];
+          }
+        }
+      }
+      return NO;
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_move_failed", error.localizedDescription ?: @"Failed to publish files to external folder", error);
+      return;
+    }
+    resolve(nil);
+  });
+}
+
+RCT_REMAP_METHOD(removeItems, removeItems:(NSArray *)relativePaths resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    BOOL success = LXRunDocumentRootOperation(NO, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSFileManager *fileManager = [NSFileManager defaultManager];
+      for (NSString *relativePath in relativePaths ?: @[]) {
+        NSString *safePath = LXValidatedDocumentRelativePath(relativePath);
+        if (safePath == nil) {
+          if (operationError != NULL) *operationError = LXError(@"root_invalid_path", @"Invalid external folder relative path");
+          return NO;
+        }
+        NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
+        if (![fileManager fileExistsAtPath:targetURL.path]) continue;
+        __block NSError *coordinationError = nil;
+        __block NSError *removeError = nil;
+        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        [coordinator coordinateWritingItemAtURL:targetURL options:NSFileCoordinatorWritingForDeleting error:&coordinationError byAccessor:^(NSURL *newURL) {
+          [fileManager removeItemAtURL:newURL error:&removeError];
+        }];
+        if (coordinationError != nil || removeError != nil) {
+          if (operationError != NULL) *operationError = coordinationError ?: removeError;
+          return NO;
+        }
+      }
+      return YES;
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_remove_failed", error.localizedDescription ?: @"Failed to remove external folder files", error);
+      return;
+    }
+    resolve(nil);
+  });
+}
+
+RCT_REMAP_METHOD(statItem, statItem:(NSString *)relativePath resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *safePath = LXValidatedDocumentRelativePath(relativePath);
+  if (safePath == nil) {
+    NSError *invalid = LXError(@"root_invalid_path", @"Invalid external folder relative path");
+    reject(@"root_invalid_path", invalid.localizedDescription, invalid);
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    __block NSDictionary *result = nil;
+    BOOL success = LXRunDocumentRootOperation(NO, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
+      NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:targetURL.path error:nil];
+      if (attributes == nil) return YES;
+      BOOL isDirectory = [attributes[NSFileType] isEqualToString:NSFileTypeDirectory];
+      NSDate *modificationDate = attributes[NSFileModificationDate] ?: [NSDate dateWithTimeIntervalSince1970:0];
+      result = @{
+        @"name": targetURL.lastPathComponent ?: @"",
+        @"path": targetURL.path ?: @"",
+        @"size": attributes[NSFileSize] ?: @0,
+        @"isFile": @(!isDirectory),
+        @"isDirectory": @(isDirectory),
+        @"mtime": @((long long)llround(modificationDate.timeIntervalSince1970 * 1000.0)),
+      };
+      return YES;
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_stat_failed", error.localizedDescription ?: @"Failed to inspect external folder file", error);
+      return;
+    }
+    resolve(result ?: [NSNull null]);
+  });
+}
+
+RCT_REMAP_METHOD(compareItem, compareItem:(NSString *)relativePath sourcePath:(NSString *)sourcePath resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *safePath = LXValidatedDocumentRelativePath(relativePath);
+  if (safePath == nil || !LXIsSandboxSourcePath(sourcePath)) {
+    NSError *invalid = LXError(@"root_invalid_path", @"Invalid external folder verification path");
+    reject(@"root_invalid_path", invalid.localizedDescription, invalid);
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    __block BOOL equal = NO;
+    BOOL success = LXRunDocumentRootOperation(NO, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
+      NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath];
+      if (![[NSFileManager defaultManager] fileExistsAtPath:targetURL.path]) return YES;
+      if (![[NSFileManager defaultManager] fileExistsAtPath:sourceURL.path]) return YES;
+      __block NSData *targetDigest = nil;
+      __block NSError *coordinationError = nil;
+      __block NSError *digestError = nil;
+      NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+      [coordinator coordinateReadingItemAtURL:targetURL options:0 error:&coordinationError byAccessor:^(NSURL *newURL) {
+        targetDigest = LXFileSHA256Digest(newURL, &digestError);
+      }];
+      if (coordinationError != nil || digestError != nil) {
+        if (operationError != NULL) *operationError = coordinationError ?: digestError;
+        return NO;
+      }
+      NSData *sourceDigest = LXFileSHA256Digest(sourceURL, &digestError);
+      if (sourceDigest == nil) {
+        if (operationError != NULL) *operationError = digestError;
+        return NO;
+      }
+      equal = targetDigest != nil && [targetDigest isEqualToData:sourceDigest];
+      return YES;
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_compare_failed", error.localizedDescription ?: @"Failed to verify external folder file", error);
+      return;
+    }
+    resolve(@(equal));
+  });
+}
+
+@end
 
 static NSArray<AVMetadataItem *> *LXAllMetadataItems(AVAsset *asset) {
   NSMutableArray<AVMetadataItem *> *items = [NSMutableArray array];

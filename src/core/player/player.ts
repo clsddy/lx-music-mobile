@@ -78,7 +78,7 @@ const currentStreamInfo = {
   quality: null as LX.Quality | null,
 }
 let activeMediaLease: MediaLease | null = null
-const releaseActiveMediaLease = () => {
+export const releaseActiveMediaLease = () => {
   activeMediaLease?.release()
   activeMediaLease = null
 }

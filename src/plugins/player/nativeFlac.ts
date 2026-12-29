@@ -17,6 +17,7 @@ import {
   stopStreamingFlac,
   type StreamingFlacEvent,
 } from '@/utils/nativeModules/streamingFlac'
+import { getMediaRepository, type CacheWriteSession } from '@/core/mediaLibrary'
 
 type NativeFlacState = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'stopped'
 
@@ -37,13 +38,14 @@ interface NativeFlacPlaybackSnapshot extends NativeFlacPlaybackContext {
   state: NativeFlacState
 }
 
-const preferredPreciseQualities = new Set<LX.Quality>(['flac', 'flac24bit'])
+const preferredPreciseQualities = new Set<LX.Quality>(['flac', 'flac24bit', 'hires'])
 const defaultUserAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile'
 
 let currentTrackId = ''
 let currentState: NativeFlacState = 'idle'
 let currentMode: 'none' | 'stream' = 'none'
 let currentPlaybackContext: NativeFlacPlaybackContext | null = null
+let pendingCacheSession: CacheWriteSession | null = null
 const unavailableStreamUrls = new Set<string>()
 
 const markStreamUnavailable = (url: string) => {
@@ -67,7 +69,7 @@ const isRemoteUrl = (url: string) => /^https?:\/\//i.test(url)
 export const isNativeFlacPlayerAvailable = () => Platform.OS == 'ios' && isStreamingFlacSupported
 
 export const shouldUseNativeFlacPlayer = async(musicInfo: LX.Player.PlayMusic, url: string, quality?: LX.Quality | null) => {
-  if (!isNativeFlacPlayerAvailable() || unavailableStreamUrls.has(url)) return false
+  if (!isNativeFlacPlayerAvailable() || unavailableStreamUrls.has(url) || !isRemoteUrl(url)) return false
 
   if (quality != null) return preferredPreciseQualities.has(quality)
   return getMusicInfo(musicInfo).source != 'local' && preferredPreciseQualities.has(settingState.setting['player.playQuality'])
@@ -76,6 +78,23 @@ export const shouldUseNativeFlacPlayer = async(musicInfo: LX.Player.PlayMusic, u
 export const prefetchNativeFlacPlayback = async(musicInfo: LX.Player.PlayMusic, url: string, quality?: LX.Quality | null) => {
   if (!await shouldUseNativeFlacPlayer(musicInfo, url, quality)) return false
   return isRemoteUrl(url)
+}
+
+const abortPendingCacheSession = async() => {
+  const session = pendingCacheSession
+  pendingCacheSession = null
+  if (session) await session.abort().catch(() => {})
+}
+
+const handleCacheEvent = (event: Extract<StreamingFlacEvent, { type: 'cache' }>) => {
+  const session = pendingCacheSession
+  if (!session || session.config.transferId !== event.transferId || session.config.key !== event.key) return
+  pendingCacheSession = null
+  if (event.status === 'completed') {
+    void session.commit(event.size ?? 0).catch(() => false)
+  } else {
+    void session.abort().catch(() => {})
+  }
 }
 
 export const startNativeFlacPlayback = async(musicInfo: LX.Player.PlayMusic, url: string, position: number, autoplay = true, quality: LX.Quality | null = null) => {
@@ -91,8 +110,28 @@ export const startNativeFlacPlayback = async(musicInfo: LX.Player.PlayMusic, url
     currentTrackId = nextTrackId
     currentMode = 'stream'
     currentState = 'loading'
+    let cacheSession: CacheWriteSession | null = null
+    const sourceMusicInfo = getMusicInfo(musicInfo)
+    if (quality && preferredPreciseQualities.has(quality) && sourceMusicInfo.source !== 'local') {
+      try {
+        const repository = await getMediaRepository()
+        cacheSession = await repository.reserveNativeFlacCache({
+          musicInfo: sourceMusicInfo,
+          quality,
+          extension: 'flac',
+        })
+      } catch {}
+    }
+    pendingCacheSession = cacheSession
     try {
-      await openStreamingFlac(url, { 'User-Agent': defaultUserAgent }, settingState.setting['player.volume'], settingState.setting['player.playbackRate'], autoplay)
+      await openStreamingFlac(
+        url,
+        { 'User-Agent': defaultUserAgent },
+        settingState.setting['player.volume'],
+        settingState.setting['player.playbackRate'],
+        autoplay,
+        cacheSession?.config ?? null,
+      )
       const seekPosition = position > 0
         ? await seekStreamingFlac(position).catch(() => position)
         : 0
@@ -106,6 +145,8 @@ export const startNativeFlacPlayback = async(musicInfo: LX.Player.PlayMusic, url
         trackId: nextTrackId,
       }
     } catch (err) {
+      if (pendingCacheSession === cacheSession) pendingCacheSession = null
+      if (cacheSession) await cacheSession.abort().catch(() => {})
       markStreamUnavailable(url)
       clearCurrentContext('idle')
       throw err
@@ -132,21 +173,35 @@ export const resumeNativeFlacPlayback = async() => {
 }
 
 export const stopNativeFlacPlayback = async(reset = false) => {
-  if (!currentTrackId) return
+  const cacheSession = pendingCacheSession
   const trackId = currentTrackId
   const mode = currentMode
-  if (currentMode == 'stream') {
-    if (reset) await resetStreamingFlac().catch(() => {})
-    else await stopStreamingFlac().catch(() => {})
+  if (!trackId && !cacheSession) return
+  try {
+    if (currentMode == 'stream' && trackId) {
+      if (reset) await resetStreamingFlac().catch(() => {})
+      else await stopStreamingFlac().catch(() => {})
+    } else if (cacheSession && isStreamingFlacSupported) {
+      await resetStreamingFlac().catch(() => {})
+    }
+  } finally {
+    if (pendingCacheSession === cacheSession) pendingCacheSession = null
+    if (cacheSession) await cacheSession.abort().catch(() => {})
   }
-  if (currentTrackId == trackId && currentMode == mode) clearCurrentContext(reset ? 'idle' : 'stopped')
+  if (trackId && currentTrackId == trackId && currentMode == mode) clearCurrentContext(reset ? 'idle' : 'stopped')
 }
 
 export const resetNativeFlacPlayback = async() => {
+  const cacheSession = pendingCacheSession
   const mode = currentMode
   const trackId = currentTrackId
 
-  if (isStreamingFlacSupported) await resetStreamingFlac().catch(() => {})
+  try {
+    if (isStreamingFlacSupported) await resetStreamingFlac().catch(() => {})
+  } finally {
+    if (pendingCacheSession === cacheSession) pendingCacheSession = null
+    if (cacheSession) await cacheSession.abort().catch(() => {})
+  }
 
   if (currentMode == mode && currentTrackId == trackId) clearCurrentContext('idle')
 }
@@ -233,6 +288,10 @@ export const onNativeFlacPlayerEvent = (listener: (event: NativeFlacEvent) => vo
   const subscriptions: Array<() => void> = []
 
   const removeStreaming = onStreamingFlacEvent((event: StreamingFlacEvent) => {
+    if (event.type === 'cache') {
+      handleCacheEvent(event)
+      return
+    }
     if (currentMode != 'stream') return
     switch (event.type) {
       case 'state':
@@ -257,6 +316,7 @@ export const onNativeFlacPlayerEvent = (listener: (event: NativeFlacEvent) => vo
         })
         break
       case 'error':
+        void abortPendingCacheSession()
         if (currentPlaybackContext) markStreamUnavailable(currentPlaybackContext.url)
         currentState = 'paused'
         listener({

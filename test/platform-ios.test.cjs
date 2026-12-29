@@ -171,11 +171,105 @@ test('native FLAC player remembers failed stream URLs and stops selecting them',
       seekStreamingFlac: async() => 0,
       stopStreamingFlac: noop,
     },
+    '@/core/mediaLibrary': {
+      async getMediaRepository() {
+        return { async reserveNativeFlacCache() { return null } }
+      },
+    },
   })
   const musicInfo = { id: 'song', source: 'kw', name: 'Song', singer: 'Singer', meta: {} }
   const url = 'https://example.com/song.flac'
 
   assert.equal(await api.shouldUseNativeFlacPlayer(musicInfo, url, 'flac'), true)
+  assert.equal(await api.shouldUseNativeFlacPlayer(musicInfo, 'file:///tmp/song.flac', 'flac'), false)
   await assert.rejects(api.startNativeFlacPlayback(musicInfo, url, 0, true, 'flac'), /open failed/)
   assert.equal(await api.shouldUseNativeFlacPlayer(musicInfo, url, 'flac'), false)
+})
+
+test('native FLAC tee commits only the single stream completed cache entry', async() => {
+  const noop = async() => {}
+  let eventListener = null
+  let openArgs = null
+  const committed = []
+  let aborted = 0
+  const abortOrder = []
+  const config = {
+    transferId: 'transfer-1',
+    key: 'kw:song:flac',
+    partPath: '/cache/lxmusic/online/aa/hash.flac.part',
+    finalPath: '/cache/lxmusic/online/aa/hash.flac',
+    maxBytes: 1024,
+    extension: 'flac',
+  }
+  const api = loadTs('src/plugins/player/nativeFlac.ts', {
+    'react-native': { Platform: { OS: 'ios' } },
+    '@/store/setting/state': {
+      setting: {
+        'player.volume': 1,
+        'player.playbackRate': 1,
+        'player.playQuality': 'flac',
+      },
+    },
+    '@/utils/nativeModules/streamingFlac': {
+      getStreamingFlacBufferedPosition: async() => 0,
+      getStreamingFlacDuration: async() => 0,
+      getStreamingFlacPosition: async() => 0,
+      getStreamingFlacState: async() => 'idle',
+      isStreamingFlacSupported: true,
+      onStreamingFlacEvent(listener) {
+        eventListener = listener
+        return () => {}
+      },
+      async openStreamingFlac(...args) {
+        openArgs = args
+      },
+      pauseStreamingFlac: noop,
+      resetStreamingFlac: noop,
+      resumeStreamingFlac: noop,
+      setStreamingFlacRate: noop,
+      setStreamingFlacVolume: noop,
+      seekStreamingFlac: async() => 0,
+      async stopStreamingFlac() { abortOrder.push('native-stop') },
+    },
+    '@/core/mediaLibrary': {
+      async getMediaRepository() {
+        return {
+          async reserveNativeFlacCache() {
+            return {
+              config,
+              async commit(size) { committed.push(['commit', size]); return true },
+              async abort() {
+                aborted++
+                abortOrder.push('reservation-release')
+              },
+            }
+          },
+        }
+      },
+    },
+  })
+  api.onNativeFlacPlayerEvent(() => {})
+  const musicInfo = { id: 'song', source: 'kw', name: 'Song', singer: 'Singer', meta: {} }
+  await api.startNativeFlacPlayback(musicInfo, 'https://example.com/song.flac', 0, true, 'flac')
+  assert.deepEqual(openArgs[5], config)
+  assert.equal(typeof eventListener, 'function')
+  eventListener({ type: 'cache', transferId: config.transferId, key: config.key, status: 'completed', size: 321, path: config.finalPath })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(committed, [['commit', 321]])
+  assert.equal(aborted, 0)
+
+  await api.startNativeFlacPlayback(musicInfo, 'https://example.com/song.flac', 0, true, 'flac')
+  eventListener({ type: 'cache', transferId: 'stale-transfer', key: config.key, status: 'completed', size: 1 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(committed.length, 1)
+  assert.equal(aborted, 0)
+  eventListener({ type: 'cache', transferId: config.transferId, key: config.key, status: 'failed', reason: 'size_mismatch' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(committed.length, 1)
+  assert.equal(aborted, 1)
+
+  await api.startNativeFlacPlayback(musicInfo, 'https://example.com/song.flac', 0, true, 'flac')
+  abortOrder.length = 0
+  await api.stopNativeFlacPlayback()
+  assert.deepEqual(abortOrder, ['native-stop', 'reservation-release'])
 })

@@ -15,6 +15,7 @@ interface NativeRootAccessResult {
   appRootPath: string
   displayName: string
   rootId: string
+  accessToken: string
 }
 
 interface NativeScanItem {
@@ -30,11 +31,12 @@ interface NativeDocumentFolderModule {
   selectRoot?: () => Promise<ExternalRootStatus>
   getRootStatus?: () => Promise<ExternalRootStatus>
   beginAccess?: () => Promise<NativeRootAccessResult>
-  endAccess?: () => Promise<void>
+  endAccess?: (accessToken: string) => Promise<void>
   scanPage?: (cursor: string, limit: number, includeUnknown: boolean) => Promise<{
     items?: NativeScanItem[]
     nextCursor?: string | null
     skipped?: number
+    total?: number
   }>
   readText?: (relativePath: string) => Promise<string | null>
   writeTextAtomic?: (relativePath: string, value: string) => Promise<void>
@@ -48,6 +50,7 @@ interface NativeDocumentFolderModule {
     isDirectory?: boolean
     mtime?: number
   } | null>
+  compareItem?: (relativePath: string, sourcePath: string) => Promise<boolean>
 }
 
 const getNativeModule = (): NativeDocumentFolderModule | null => {
@@ -62,7 +65,8 @@ const getNativeModule = (): NativeDocumentFolderModule | null => {
     typeof module.writeTextAtomic !== 'function' ||
     typeof module.moveItems !== 'function' ||
     typeof module.removeItems !== 'function' ||
-    typeof module.statItem !== 'function') return null
+    typeof module.statItem !== 'function' ||
+    typeof module.compareItem !== 'function') return null
   return module
 }
 
@@ -106,6 +110,7 @@ export const createDocumentFolderBackend = (): ExternalFolderBackend | null => {
         items,
         nextCursor: page.nextCursor ?? null,
         skipped: typeof page.skipped === 'number' ? page.skipped : 0,
+        total: typeof page.total === 'number' ? page.total : items.length,
       }
       return result
     },
@@ -127,8 +132,11 @@ export const createDocumentFolderBackend = (): ExternalFolderBackend | null => {
         mtime: typeof value.mtime === 'number' ? value.mtime : 0,
       }
     },
+    async compareItem(relativePath, sourcePath) {
+      return await module.compareItem!(relativePath, sourcePath)
+    },
     async release() {
-      return module.endAccess!()
+      return module.endAccess!(value.accessToken)
     },
   })
 

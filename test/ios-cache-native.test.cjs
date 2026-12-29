@@ -1,0 +1,44 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const test = require('node:test')
+
+const source = fs.readFileSync(path.join(__dirname, '../ios/LxMusicMobile/AppDelegate.mm'), 'utf8')
+const defaults = fs.readFileSync(path.join(__dirname, '../src/config/defaultSetting.ts'), 'utf8')
+
+test('online cache uses its own 10 GiB setting while sandbox copies default off', () => {
+  assert.match(defaults, /'onlineCache\.limitMiB': 10240/)
+  assert.match(defaults, /'download\.keepSandboxCopy': false/)
+  assert.match(defaults, /'player\.cacheSize': '1024'/)
+})
+
+test('iOS cache clearing skips the managed online cache directory', () => {
+  assert.match(source, /relativePath isEqualToString:@"lxmusic"/)
+  assert.match(source, /relativePath isEqualToString:@"lxmusic\/online"/)
+  assert.match(source, /relativePath hasPrefix:@"lxmusic\/online\/"/)
+})
+
+test('document folder access is bookmark-backed, leased and coordinated', () => {
+  assert.match(source, /NSURLBookmarkCreationMinimalBookmark/)
+  assert.match(source, /URLByResolvingBookmarkData/)
+  assert.match(source, /startAccessingSecurityScopedResource/)
+  assert.match(source, /endAccess:\(NSString \*\)accessToken/)
+  assert.match(source, /NSFileCoordinator/)
+  assert.match(source, /NSURLIsExcludedFromBackupKey/)
+  assert.match(source, /validStableName/)
+  assert.match(source, /LXFileSHA256Digest/)
+  assert.match(source, /RCT_REMAP_METHOD\(compareItem/)
+})
+
+test('native FLAC cache publication enforces single-response completeness gates', () => {
+  assert.match(source, /httpResponse\.statusCode == 200/)
+  assert.match(source, /contentRange\.length == 0/)
+  assert.match(source, /encodingIsIdentity/)
+  assert.match(source, /contentLength <= self\.cacheMaxBytes/)
+  assert.match(source, /total != self\.cacheExpectedLength/)
+  assert.match(source, /bytes\[0\] != 'f' \|\| bytes\[1\] != 'L'/)
+  assert.match(source, /moveItemAtPath:partPath toPath:finalPath/)
+  assert.match(source, /abortCacheWriteWithReason:@"cancelled"/)
+  assert.match(source, /cacheTransferId/)
+  assert.match(source, /abortCacheWriteWithReason:@"decoder_lost_sync"/)
+})

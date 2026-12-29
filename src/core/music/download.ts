@@ -25,7 +25,7 @@ export const getMusicUrlInfo = async({ musicInfo, isRefresh, allowToggleSource =
     isRefresh,
     onToggleSource,
     allowToggleSource,
-  })
+  }).then(({ url, quality }) => ({ url, quality }))
 }
 
 export const getMusicUrl = async(args: Parameters<typeof getMusicUrlInfo>[0]) => {
