@@ -78,6 +78,11 @@ test('audio extensions use MIME, whitelist URL extensions and sensible quality f
   assert.equal(utils.getDownloadExtension('https://example.test/noext', 'master'), 'flac')
 })
 
+test('iOS downloads use the foreground NSURLSession compatible with Simulator', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/core/music/downloader.ts'), 'utf8')
+  assert.match(source, /background:\s*Platform\.OS !== 'ios'/)
+})
+
 test('sizes reject invalid values and prefer total length over range size', () => {
   const headers = values => ({ get: name => values[name] ?? null })
   assert.equal(utils.getDownloadContentLength(headers({ 'content-length': '1048576' })), 1048576)
