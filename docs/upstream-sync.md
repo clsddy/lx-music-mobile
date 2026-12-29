@@ -44,10 +44,13 @@ git fetch upstream '+refs/tags/*:refs/upstream-tags/*'
 
 ## Compatibility bridge
 
-旧安装包中的更新地址不会自动跟随新分支名：
+旧安装包的更新地址把仓库所有者和分支写死在二进制里，改本地 remote 或 `release-channels.json` 不会迁移已安装的客户端：
 
-- Android standard 旧版本仍可能读取 `master/publish/version.json`。
-- `luna`、`kuwo` 旧版本仍可能读取 `xiaomi`。
-- iOS 旧版本可能读取共享 feed，再跳转到 `ios-v*` Release。
+- Q-1515 / Pride-lee 时期构建的 Android standard 客户端仍向原 fork 的 `master/publish/version.json` 检查更新，`luna`、`kuwo` 仍向原 fork 的 `xiaomi` 检查。
+- 新仓库构建的客户端以 `clsddy/lx-music-mobile` 为准：standard 读取 `main/publish/version.json`，`luna`、`kuwo` 读取 `xiaomi`。
+- 迁移期必须保留旧远端、旧分支和旧 Release，`q1515` 只作只读归档与回滚，直到通过旧渠道发布桥接版本或用户手动升级到新构建。
+- 首次分发新仓库构建前，必须先把含对应 `publish/version.json` 的 `main` 推到 `clsddy/lx-music-mobile`。目前该远端只有从上游 fork 来的 `master`（v1.9.4），它既不是新客户端的 feed，也不能代表本 fork 的发布。
+- 新仓库的 `xiaomi` 兼容分支尚未迁移。在 `clsddy/lx-music-mobile` 提供 `xiaomi` 分支和 feed 之前，不要分发基于新仓库构建的 `luna`、`kuwo` 包；继续由旧渠道提供更新。
+- iOS 旧版本可能读取共享 feed，再跳转到 `ios-v*` Release。共享 `publish/version.json` 不能提前宣告尚未发布的平台版本。
 
-在新客户端覆盖旧安装包之前，必须保留这些兼容 feed，并保证其版本信息不会把旧客户端指向不存在的 Release。退役兼容分支前要确认更新路径已经完成。
+退役任何兼容分支或旧远端前，必须先确认旧安装包仍有可用、可验证的升级或手动迁移路径。
