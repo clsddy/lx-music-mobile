@@ -616,7 +616,7 @@ export class ManualLibrary {
         missing.push(file)
         continue
       }
-      if (!target.isFile) return false
+      if (!target.isFile || target.classification !== 'local') return false
       if (target.size !== file.size) {
         const sourcePath = joinPath(operation.staging.directory, file.name)
         const source = await this.fs.stat(sourcePath).catch(() => null)
@@ -625,7 +625,6 @@ export class ManualLibrary {
         missing.push(file)
         continue
       }
-      if (target.classification !== 'local') return false
     }
 
     if (partialTargets.length) await access.removeItems(partialTargets)
@@ -652,12 +651,13 @@ export class ManualLibrary {
         const targetPath = joinPath(sandboxRoot, file.name)
         const existing = await this.fs.stat(targetPath).catch(() => null)
         if (existing) {
-          if (!existing.isFile || existing.size !== file.size) return false
-          continue
+          if (!existing.isFile) return false
+          if (existing.size === file.size) continue
         }
         const sourcePath = joinPath(operation.staging.directory, file.name)
         const source = await this.fs.stat(sourcePath).catch(() => null)
         if (!source?.isFile || source.size !== file.size) return false
+        if (existing) await this.fs.unlink(targetPath)
         await this.fs.copy(sourcePath, targetPath)
       }
       sandboxCopyPath = operation.staging.audioFileName

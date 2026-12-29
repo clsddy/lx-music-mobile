@@ -755,6 +755,8 @@ test('external publish recovery completes optional sandbox copies after interrup
   env.memoryFs.putText(`${staging.directory}/${staging.sidecarGroup.lyric}`, '[00:00]Lyric')
   env.external.crashAfterMoves = 2
   await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
+  const partialSandboxCopy = `/sandbox/download/lxmusic/${staging.audioFileName}`
+  env.memoryFs.putBytes(partialSandboxCopy, new Uint8Array([1, 2, 3]))
 
   const restarted = new env.ManualLibrary({
     fs: env.memoryFs,
@@ -773,6 +775,7 @@ test('external publish recovery completes optional sandbox copies after interrup
     assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${name}`), true)
     assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${name}`), true)
   }
+  assert.equal(await env.memoryFs.stat(partialSandboxCopy).then(stat => stat.size), 256)
 })
 
 test('external publish recovery cleans a partial target before completing from staging', async() => {
@@ -798,24 +801,29 @@ test('external publish recovery cleans a partial target before completing from s
 })
 
 test('external publish recovery preserves journal and staging when targets are not local', async() => {
-  const env = createEnvironment({ external: { configured: true, available: true } })
-  const { staging, id } = await stageAudio(env)
-  env.external.crashAfterMoves = 0
-  await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
-  env.external.classifications.set(staging.audioFileName, 'placeholder')
+  for (const size of [3, 256]) {
+    const env = createEnvironment({ external: { configured: true, available: true } })
+    const { staging, id } = await stageAudio(env)
+    env.external.crashAfterMoves = 0
+    await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
+    const targetPath = `/external-root/lxmusic/${staging.audioFileName}`
+    env.memoryFs.putBytes(targetPath, new Uint8Array(size).fill(7))
+    env.external.classifications.set(staging.audioFileName, 'placeholder')
 
-  const restarted = new env.ManualLibrary({
-    fs: env.memoryFs,
-    localStore: env.store,
-    external: env.external,
-    getSavePath: () => '/sandbox/download/lxmusic',
-    now: () => 1_700_000_000_000,
-  })
-  await restarted.initialize()
-  await restarted.waitForPendingRefresh()
-  assert.equal(restarted.getEntryById(`manual:${id.source}:${id.musicId}:${id.quality}`), null)
-  assert.equal(await env.memoryFs.exists(staging.directory), true)
-  assert.ok(await env.store.read('publication-journal-v1.json'))
+    const restarted = new env.ManualLibrary({
+      fs: env.memoryFs,
+      localStore: env.store,
+      external: env.external,
+      getSavePath: () => '/sandbox/download/lxmusic',
+      now: () => 1_700_000_000_000,
+    })
+    await restarted.initialize()
+    await restarted.waitForPendingRefresh()
+    assert.equal(restarted.getEntryById(`manual:${id.source}:${id.musicId}:${id.quality}`), null)
+    assert.equal(await env.memoryFs.stat(targetPath).then(stat => stat.size), size)
+    assert.equal(await env.memoryFs.exists(staging.directory), true)
+    assert.ok(await env.store.read('publication-journal-v1.json'))
+  }
 })
 
 test('manual library keeps staging untouched when the publication journal cannot be read', async() => {
@@ -1226,6 +1234,39 @@ test('online cache commit and reserve cannot jointly exceed the configured limit
   if (!thirdPlan) assert.equal(usage.usedBytes + usage.reservedBytes, 100)
 })
 
+test('online cache limit enforcement waits for an active commit and trims the committed entry', async() => {
+  let limit = 100
+  const env = createEnvironment({ getLimitBytes: () => limit })
+  await env.cache.initialize()
+  const plan = await env.cache.reserveWrite({ identity: identity('flac', 'shrink'), extension: 'flac', expectedSize: 80 })
+  env.memoryFs.putBytes(plan.finalPath, bytes(80))
+
+  const originalWrite = env.store.write.bind(env.store)
+  let releasePersist
+  let commitPersisting = false
+  const persistGate = new Promise(resolve => { releasePersist = resolve })
+  env.store.write = async(name, value) => {
+    if (name === 'online-cache-v1.json' && !commitPersisting) {
+      commitPersisting = true
+      await persistGate
+    }
+    return await originalWrite(name, value)
+  }
+
+  const committing = env.cache.commitWrite(plan.key, 80)
+  while (!commitPersisting) await tick()
+  limit = 50
+  let enforcementSettled = false
+  const enforcing = env.cache.enforceLimit().then(() => { enforcementSettled = true })
+  await tick()
+  assert.equal(enforcementSettled, false)
+  releasePersist()
+  await Promise.all([committing, enforcing])
+  const usage = await env.cache.getUsage()
+  assert.equal(usage.usedBytes, 0)
+  assert.equal(usage.entryCount, 0)
+})
+
 test('online cache startup removes partial and orphan files and repairs system-cleared entries', async() => {
   const env = createEnvironment({ getLimitBytes: () => 1024 })
   await env.cache.initialize()
@@ -1351,14 +1392,35 @@ test('remote playback claims are strict single-flight with explicit replacement 
     original.lease,
   )
   assert.equal(replacement.type, 'remote')
-  replacement.lease.release()
+  assert.notEqual(replacement.lease.remoteToken, original.lease.remoteToken)
+  original.lease.release()
   await tick()
   assert.equal(independentResolved, false)
 
-  original.lease.release()
+  const restored = replacement.lease.rollback()
+  assert.ok(restored)
+  replacement.lease.release()
+  await tick()
+  assert.equal(independentResolved, false)
+  restored.release()
   const resolved = await independent
   assert.equal(resolved.type, 'remote')
   resolved.lease.release()
+
+  const committedOriginal = await env.repository.resolvePlayback(song('45'), 'flac', 'https://example.test/one.flac')
+  const committedReplacement = await env.repository.resolvePlayback(
+    song('45'),
+    'flac',
+    'https://example.test/two.flac',
+    committedOriginal.lease,
+  )
+  assert.equal(committedReplacement.type, 'remote')
+  committedOriginal.lease.release()
+  assert.equal(env.coordinator.tryAcquireRemote('kw:45:flac'), null)
+  committedReplacement.lease.release()
+  const reacquired = env.coordinator.tryAcquireRemote('kw:45:flac')
+  assert.ok(reacquired)
+  reacquired.release()
 })
 
 test('cloud scan capability is explicitly disabled and defaults to unknown', async() => {
