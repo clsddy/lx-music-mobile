@@ -343,6 +343,10 @@ export class OnlineCache {
 
   async commitWrite(key: string, size: number): Promise<OnlineCacheEntry | null> {
     await this.initialize()
+    return this.enqueueReservation(async() => await this.commitWriteInternal(key, size))
+  }
+
+  private async commitWriteInternal(key: string, size: number): Promise<OnlineCacheEntry | null> {
     const reservation = this.reservations.get(key)
     if (!reservation) return null
     this.reservations.delete(key)
@@ -391,6 +395,13 @@ export class OnlineCache {
   }
 
   async abortWrite(key: string): Promise<void> {
+    await this.initialize()
+    await this.enqueueReservation(async() => {
+      await this.abortWriteInternal(key)
+    })
+  }
+
+  private async abortWriteInternal(key: string): Promise<void> {
     const reservation = this.reservations.get(key)
     if (!reservation) return
     this.reservations.delete(key)

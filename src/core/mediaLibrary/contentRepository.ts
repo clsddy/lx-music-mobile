@@ -67,12 +67,16 @@ export class ContentRepository {
     musicInfo: LX.Music.MusicInfoOnline,
     quality: LX.Quality,
     remoteUrl: string,
+    replacingLease?: MediaLease,
   ): Promise<PlaybackResolution> {
     await this.initialize()
     const identity = getCanonicalIdentity(musicInfo, quality)
     const key = getCanonicalKeyFromIdentity(identity)
     while (true) {
-      const claim = this.transfers.tryAcquireRemote(key)
+      let claim = this.transfers.tryAcquireRemote(key)
+      if (!claim && replacingLease?.remoteKey === key && replacingLease.remoteToken != null) {
+        claim = this.transfers.handoffRemote(key, replacingLease.remoteToken)
+      }
       if (!claim) {
         await this.transfers.waitForChange(key)
         continue
@@ -102,6 +106,8 @@ export class ContentRepository {
           type: 'remote',
           lease: {
             filePath: remoteUrl,
+            remoteKey: key,
+            remoteToken: claim.token,
             release: claim.release,
           },
         }
@@ -118,6 +124,10 @@ export class ContentRepository {
 
   async resolveLocalPath(filePath: string): Promise<MediaLease | null> {
     return this.manual.resolveByPath(filePath)
+  }
+
+  async resolveManualEntry(entryId: string): Promise<ResolvedMedia | null> {
+    return this.manual.acquireEntryLease(entryId)
   }
 
   async reserveNativeFlacCache({

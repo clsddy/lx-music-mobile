@@ -182,6 +182,7 @@ function downloaderSetup(options = {}) {
     async resolveByIdentity() { return null },
     getEntryById(id) { return entries.get(id) ?? null },
     async acquireEntryLease(id) {
+      if (options.entryLeaseUnavailable) return null
       const entry = entries.get(id)
       return entry ? { filePath: entry.path, release() {} } : null
     },
@@ -452,6 +453,13 @@ test('a complete online cache entry promotes to a manual download without anothe
   assert.equal(setup.getDownloadTasks()[0].status, 'completed')
   assert.deepEqual(setup.onlineWriteWaits, ['kw:1:320k'])
   assert.equal(setup.transferRegistrations[0][0], 'kw:1:320k')
+})
+
+test('a published download never reports success without a playable entry lease', async() => {
+  const setup = downloaderSetup({ entryLeaseUnavailable: true })
+  await assert.rejects(setup.downloadMusicToLocal(song(), selection()), /external_unavailable/)
+  assert.equal(setup.files.has('/downloads/Song - Artist.mp3'), true)
+  assert.equal(setup.getDownloadTasks()[0].status, 'error')
 })
 
 test('removing an active download stops even job zero and cleans partial audio', async() => {

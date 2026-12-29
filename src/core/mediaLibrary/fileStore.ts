@@ -57,7 +57,8 @@ export class FileJsonDocumentStore implements JsonDocumentStore {
     const target = this.getPath(name)
     const backup = buildName(target, '.bak')
     const temporaryPaths = await this.temporaryPaths(target)
-    const targetDocument = this.parse<T>(await this.fs.readText(target).catch(() => null))
+    const targetText = await this.fs.readText(target)
+    const targetDocument = this.parse<T>(targetText)
     if (targetDocument) {
       await this.cleanupTemporary(temporaryPaths)
       await this.fs.unlink(backup).catch(() => {})
@@ -79,7 +80,8 @@ export class FileJsonDocumentStore implements JsonDocumentStore {
       return recoveredTemporary.document.value
     }
 
-    const backupDocument = this.parse<T>(await this.fs.readText(backup).catch(() => null))
+    const backupText = await this.fs.readText(backup)
+    const backupDocument = this.parse<T>(backupText)
     if (backupDocument) {
       if (await this.fs.exists(target).catch(() => false)) await this.fs.unlink(target).catch(() => {})
       await this.fs.move(backup, target)
@@ -87,7 +89,9 @@ export class FileJsonDocumentStore implements JsonDocumentStore {
       return backupDocument.value
     }
 
-    await this.cleanupTemporary(temporaryPaths)
+    if (targetText != null || backupText != null || temporaryPaths.length) {
+      throw new Error(`Unable to recover corrupted JSON document: ${name}`)
+    }
     return null
   }
 

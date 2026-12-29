@@ -247,7 +247,12 @@ export class ManualLibrary {
         if (entry) this.entries.set(entry.id, entry)
       }
     }
-    await this.loadPendingPublications().catch(() => {})
+    let journalUnavailable = false
+    try {
+      await this.loadPendingPublications()
+    } catch {
+      journalUnavailable = true
+    }
 
     let refreshAfterInit = false
     if (this.external) {
@@ -266,7 +271,9 @@ export class ManualLibrary {
     const protectedStagingDirectories = new Set(
       [...this.pendingPublications.values()].map(operation => normalizePath(operation.staging.directory)),
     )
-    await this.cleanupStaging(protectedStagingDirectories).catch(() => {})
+    if (!journalUnavailable) {
+      await this.cleanupStaging(protectedStagingDirectories).catch(() => {})
+    }
     await this.scanSandboxIntoEntries().catch(() => {})
 
     await this.persistLocal()
@@ -602,15 +609,26 @@ export class ManualLibrary {
 
   private async recoverPendingPublication(operation: PendingPublication, access: ExternalRootAccess) {
     const missing: Array<{ name: string, size: number }> = []
+    const partialTargets: string[] = []
     for (const file of operation.files) {
       const target = await access.stat(file.name).catch(() => null)
       if (!target) {
         missing.push(file)
         continue
       }
-      if (!target.isFile || target.size !== file.size) return false
+      if (!target.isFile) return false
+      if (target.size !== file.size) {
+        const sourcePath = joinPath(operation.staging.directory, file.name)
+        const source = await this.fs.stat(sourcePath).catch(() => null)
+        if (!source?.isFile || source.size !== file.size) return false
+        partialTargets.push(file.name)
+        missing.push(file)
+        continue
+      }
+      if (target.classification !== 'local') return false
     }
 
+    if (partialTargets.length) await access.removeItems(partialTargets)
     if (missing.length) {
       const items: Array<{ sourcePath: string, destinationRelativePath: string }> = []
       for (const file of missing) {
@@ -622,7 +640,7 @@ export class ManualLibrary {
       await access.moveItems(items, operation.keepSandboxCopy ? 'copy' : 'move')
       for (const file of operation.files) {
         const target = await access.stat(file.name).catch(() => null)
-        if (!target?.isFile || target.size !== file.size) return false
+        if (!target?.isFile || target.classification !== 'local' || target.size !== file.size) return false
       }
     }
 
@@ -1240,7 +1258,7 @@ export class ManualLibrary {
 
         for (const file of operation.files) {
           const published = await externalAccess.stat(file.name)
-          if (!published?.isFile || published.size !== file.size) {
+          if (!published?.isFile || published.classification !== 'local' || published.size !== file.size) {
             throw new Error('External target validation failed')
           }
         }

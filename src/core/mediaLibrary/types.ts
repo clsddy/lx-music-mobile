@@ -82,6 +82,8 @@ export interface OnlineCacheManifest {
 
 export interface MediaLease {
   filePath: string
+  remoteKey?: string
+  remoteToken?: number
   release: () => void
 }
 
