@@ -46,7 +46,8 @@ const DownloadRow = memo(({ item, onPlay, onRemoveRecord, onRemoveFile }) => {
   const isRunning = item.status === 'run' || item.status === 'waiting'
   const isCompleted = item.status === 'completed'
   const location = item.locationKey ? global.i18n.t(item.locationKey) : ''
-  const subtitle = [item.quality, location, item.statusText || item.status, sizeText].filter(Boolean).join(' · ')
+  const status = item.statusText || (item.status === 'completed' ? global.i18n.t('download_status_completed') : item.status)
+  const subtitle = [item.quality, location, status, sizeText].filter(Boolean).join(' · ')
 
   return (
     <View style={[
@@ -252,7 +253,6 @@ export default () => {
         styles.header,
         { borderBottomColor: theme['c-border-background'] },
       ]}>
-        <Text style={styles.title} size={17}>{t('nav_download')}</Text>
         <TouchableOpacity style={styles.refreshBtn} onPress={handleRefreshPress} activeOpacity={0.75}>
           <Text size={12}>{t('download_refresh')}</Text>
         </TouchableOpacity>
@@ -289,14 +289,11 @@ const styles = createStyle({
   header: {
     borderBottomWidth: BorderWidths.normal,
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     alignItems: 'center',
     paddingTop: 8,
     paddingBottom: 10,
     paddingHorizontal: 14,
-  },
-  title: {
-    fontWeight: '700',
   },
   refreshBtn: {
     flexDirection: 'row',

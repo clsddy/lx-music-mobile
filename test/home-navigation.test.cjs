@@ -58,7 +58,12 @@ test('settings directory groups every category exactly once and every locale has
 
   for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
     const messages = JSON.parse(fs.readFileSync(path.join(root, 'src/lang', `${locale}.json`), 'utf8'))
-    for (const key of ['nav_discover', 'nav_library', ...SETTING_GROUPS.map(group => group.titleKey)]) {
+    for (const key of [
+      'nav_discover',
+      'nav_library',
+      'download_status_completed',
+      ...SETTING_GROUPS.map(group => group.titleKey),
+    ]) {
       assert.equal(typeof messages[key], 'string', `${locale}:${key}`)
       assert.ok(messages[key].length > 0, `${locale}:${key}`)
     }

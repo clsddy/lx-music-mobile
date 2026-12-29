@@ -49,6 +49,7 @@
   "download_refresh": "重新整理",
   "download_refreshed": "下載清單已更新",
   "download_start": "開始下載：{name}",
+  "download_status_completed": "已完成",
   "download_success": "下載完成：{path}",
   "download_permission_denied": "需要儲存權限才能儲存至「下載/lxmusic」，請在彈窗中選擇允許",
   "download_permission_blocked_title": "儲存權限不可用",

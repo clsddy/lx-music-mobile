@@ -86,7 +86,7 @@ export default () => {
           >
             <Icon name="back-2" size={19} color={theme['c-font']} />
           </TouchableOpacity>
-          <Text size={18} numberOfLines={1}>{t(`setting_${activeId}`)}</Text>
+          <Text size={16} numberOfLines={1}>{t('back')}</Text>
         </View>
         <ScrollView
           keyboardShouldPersistTaps={'always'}
