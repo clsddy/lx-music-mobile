@@ -1270,8 +1270,8 @@ export class ManualLibrary {
           for (const file of stagedFiles) {
             try {
               const target = joinPath(sandboxRoot, file.name)
-              await this.fs.copy(file.path, target)
               sandboxTargets.push(target)
+              await this.fs.copy(file.path, target)
             } catch {
               allCopied = false
               break

@@ -778,6 +778,32 @@ test('external publish recovery completes optional sandbox copies after interrup
   assert.equal(await env.memoryFs.stat(partialSandboxCopy).then(stat => stat.size), 256)
 })
 
+test('optional sandbox copy failure removes a half-written target before completing external publish', async() => {
+  const env = createEnvironment({
+    external: { configured: true, available: true },
+    keepCopy: true,
+  })
+  const { staging, id } = await stageAudio(env)
+  const originalCopy = env.memoryFs.copy.bind(env.memoryFs)
+  let injected = false
+  env.memoryFs.copy = async(source, target) => {
+    if (!injected && target.startsWith('/sandbox/download/lxmusic/')) {
+      injected = true
+      env.memoryFs.putBytes(target, new Uint8Array([1, 2, 3]))
+      throw new Error('simulated partial sandbox copy')
+    }
+    return await originalCopy(source, target)
+  }
+
+  const entry = await env.manual.publishStaging(staging, id, metadata)
+  assert.equal(entry.layer, 'external')
+  assert.equal(entry.status, 'complete')
+  assert.equal(entry.sandboxCopyPath, undefined)
+  assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${entry.relativePath}`), true)
+  assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${entry.relativePath}`), false)
+  assert.equal(await env.store.read('publication-journal-v1.json'), null)
+})
+
 test('external publish recovery cleans a partial target before completing from staging', async() => {
   const env = createEnvironment({ external: { configured: true, available: true } })
   const { staging, id } = await stageAudio(env)
@@ -1265,6 +1291,33 @@ test('online cache limit enforcement waits for an active commit and trims the co
   const usage = await env.cache.getUsage()
   assert.equal(usage.usedBytes, 0)
   assert.equal(usage.entryCount, 0)
+})
+
+test('online cache revalidates a new reservation when the limit shrinks during setup', async() => {
+  let limit = 100
+  const env = createEnvironment({ getLimitBytes: () => limit })
+  await env.cache.initialize()
+  const originalMkdirp = env.memoryFs.mkdirp.bind(env.memoryFs)
+  let releaseMkdir
+  let waiting = false
+  env.memoryFs.mkdirp = async(path) => {
+    if (!waiting && path.startsWith('/cache/lxmusic/online/')) {
+      waiting = true
+      await new Promise(resolve => { releaseMkdir = resolve })
+    }
+    return await originalMkdirp(path)
+  }
+
+  const reserving = env.cache.reserveWrite({ identity: identity('flac', 'shrink-race'), extension: 'flac', expectedSize: 80 })
+  while (!waiting) await tick()
+  limit = 50
+  const enforcing = env.cache.enforceLimit()
+  releaseMkdir()
+  const [plan] = await Promise.all([reserving, enforcing])
+  assert.equal(plan, null)
+  const usage = await env.cache.getUsage()
+  assert.equal(usage.reservedBytes, 0)
+  assert.ok(usage.usedBytes + usage.reservedBytes <= 50)
 })
 
 test('online cache startup removes partial and orphan files and repairs system-cleared entries', async() => {
