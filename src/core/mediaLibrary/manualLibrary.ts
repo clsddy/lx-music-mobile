@@ -29,6 +29,8 @@ import type {
   ManualLibraryEntry,
   ManualLibraryUsage,
   MediaSidecarMetadata,
+  PendingPublication,
+  PublicationJournal,
   ResolvedMedia,
   ScanProgress,
   SidecarGroup,
@@ -36,6 +38,7 @@ import type {
 } from './types'
 
 const STORAGE_NAME = 'manual-library-v1.json'
+const PUBLICATION_JOURNAL_NAME = 'publication-journal-v1.json'
 const EXTERNAL_MANIFEST_PATH = '.lxmusic/manifest-v1.json'
 const STAGING_DIRECTORY = '.lxmusic/staging'
 const SCAN_PAGE_SIZE = 100
@@ -111,6 +114,65 @@ const sanitizeStoredEntry = (value: unknown): ManualLibraryEntry | null => {
   }
 }
 
+const sanitizePendingPublication = (value: unknown): PendingPublication | null => {
+  if (!value || typeof value !== 'object') return null
+  const operation = value as Partial<PendingPublication>
+  const identity = parseCanonicalIdentity(operation.identity)
+  const staging = operation.staging
+  if (typeof operation.id !== 'string' || !identity || !staging || typeof staging !== 'object') return null
+  if (typeof staging.directory !== 'string' || !staging.directory) return null
+  if (typeof staging.audioFileName !== 'string' || !isSafeRelativePath(staging.audioFileName)) return null
+  if (typeof staging.ext !== 'string' || typeof staging.identityKey !== 'string') return null
+  if (staging.sidecarGroup?.metadata && !isSafeRelativePath(staging.sidecarGroup.metadata)) return null
+  if (staging.sidecarGroup?.lyric && !isSafeRelativePath(staging.sidecarGroup.lyric)) return null
+  const covers = Array.isArray(staging.sidecarGroup?.covers)
+    ? staging.sidecarGroup.covers.filter((name): name is string => typeof name === 'string' && isSafeRelativePath(name))
+    : []
+  if (Array.isArray(staging.sidecarGroup?.covers) && covers.length !== staging.sidecarGroup.covers.length) return null
+  if (typeof operation.metadata?.name !== 'string' ||
+      typeof operation.metadata?.singer !== 'string' ||
+      typeof operation.metadata?.albumName !== 'string') return null
+  if (typeof operation.size !== 'number' || !Number.isFinite(operation.size) || operation.size <= 0) return null
+  if (typeof operation.mtime !== 'number' || !Number.isFinite(operation.mtime)) return null
+  if (!Array.isArray(operation.files) || !operation.files.length) return null
+  const files: Array<{ name: string, size: number }> = []
+  const seen = new Set<string>()
+  for (const raw of operation.files) {
+    if (!raw || typeof raw.name !== 'string' || !isSafeRelativePath(raw.name)) return null
+    if (typeof raw.size !== 'number' || !Number.isSafeInteger(raw.size) || raw.size < 0) return null
+    if (seen.has(raw.name)) return null
+    seen.add(raw.name)
+    files.push({ name: raw.name, size: raw.size })
+  }
+  if (!seen.has(staging.audioFileName)) return null
+  return {
+    id: operation.id,
+    staging: {
+      directory: normalizePath(staging.directory),
+      partPath: joinPath(staging.directory, `${staging.audioFileName}.part`),
+      audioPath: joinPath(staging.directory, staging.audioFileName),
+      audioFileName: staging.audioFileName,
+      identityKey: staging.identityKey,
+      ext: normalizeExtension(staging.ext),
+      sidecarGroup: {
+        metadata: staging.sidecarGroup.metadata,
+        lyric: staging.sidecarGroup.lyric,
+        covers,
+      },
+    },
+    identity,
+    metadata: {
+      name: operation.metadata.name,
+      singer: operation.metadata.singer,
+      albumName: operation.metadata.albumName,
+    },
+    size: operation.size,
+    mtime: operation.mtime,
+    files,
+    keepSandboxCopy: operation.keepSandboxCopy === true,
+  }
+}
+
 export class ManualLibrary {
   private readonly fs: MediaFileSystem
   private readonly localStore: JsonDocumentStore
@@ -125,6 +187,7 @@ export class ManualLibrary {
   private scanProgress: ScanProgress = { phase: 'complete', scanned: 0, total: 0, matched: 0, skipped: 0, done: true }
   private readonly reservedFileNames = new Set<string>()
   private readonly activeLeases = new Map<string, number>()
+  private readonly pendingPublications = new Map<string, PendingPublication>()
   private refreshPromise: Promise<void> | null = null
   private backgroundRefresh: Promise<void> | null = null
   private externalQueue: Promise<void> = Promise.resolve()
@@ -176,6 +239,7 @@ export class ManualLibrary {
 
   private async initializeInternal() {
     this.entries.clear()
+    this.pendingPublications.clear()
     const stored = await this.localStore.read<StoredManualIndex>(STORAGE_NAME)
     if (stored?.schemaVersion === 1 && Array.isArray(stored.entries)) {
       for (const raw of stored.entries) {
@@ -183,14 +247,13 @@ export class ManualLibrary {
         if (entry) this.entries.set(entry.id, entry)
       }
     }
-
-    await this.cleanupStaging().catch(() => {})
-    await this.scanSandboxIntoEntries().catch(() => {})
+    await this.loadPendingPublications().catch(() => {})
 
     let refreshAfterInit = false
     if (this.external) {
       this.externalStatus = await this.external.getStatus().catch(() => emptyExternalStatus())
       if (this.externalStatus.configured && this.externalStatus.available) {
+        await this.recoverPendingPublicationsInternal().catch(() => {})
         refreshAfterInit = true
       } else {
         this.markExternalUnavailable()
@@ -199,6 +262,12 @@ export class ManualLibrary {
       this.externalStatus = emptyExternalStatus()
       this.markExternalUnavailable()
     }
+
+    const protectedStagingDirectories = new Set(
+      [...this.pendingPublications.values()].map(operation => normalizePath(operation.staging.directory)),
+    )
+    await this.cleanupStaging(protectedStagingDirectories).catch(() => {})
+    await this.scanSandboxIntoEntries().catch(() => {})
 
     await this.persistLocal()
     this.initialized = true
@@ -227,11 +296,12 @@ export class ManualLibrary {
     }
   }
 
-  private async cleanupStaging() {
+  private async cleanupStaging(protectedDirectories = new Set<string>()) {
     const root = await this.getStagingRoot()
     if (!await this.fs.exists(root)) return
     const items = await this.fs.readDir(root).catch(() => [])
     for (const item of items) {
+      if (protectedDirectories.has(normalizePath(item.path))) continue
       await this.removePath(item.path).catch(() => {})
     }
   }
@@ -434,6 +504,158 @@ export class ManualLibrary {
     await this.localStore.write(STORAGE_NAME, index)
   }
 
+  private async loadPendingPublications() {
+    const journal = await this.localStore.read<PublicationJournal>(PUBLICATION_JOURNAL_NAME)
+    if (journal?.schemaVersion !== 1 || !Array.isArray(journal.operations)) return
+    for (const raw of journal.operations) {
+      const operation = sanitizePendingPublication(raw)
+      if (operation) this.pendingPublications.set(operation.id, operation)
+    }
+  }
+
+  private async persistPendingPublications() {
+    if (!this.pendingPublications.size) {
+      await this.localStore.remove(PUBLICATION_JOURNAL_NAME)
+      return
+    }
+    const journal: PublicationJournal = {
+      schemaVersion: 1,
+      operations: [...this.pendingPublications.values()],
+    }
+    await this.localStore.write(PUBLICATION_JOURNAL_NAME, journal)
+  }
+
+  private async addPendingPublication(operation: PendingPublication) {
+    this.pendingPublications.set(operation.id, operation)
+    try {
+      await this.persistPendingPublications()
+    } catch (error) {
+      this.pendingPublications.delete(operation.id)
+      throw error
+    }
+  }
+
+  private async removePendingPublication(id: string) {
+    if (!this.pendingPublications.delete(id)) return
+    await this.persistPendingPublications()
+  }
+
+  private buildExternalEntry(operation: PendingPublication, sandboxCopyPath?: string): ManualLibraryEntry {
+    const { staging, identity, metadata } = operation
+    const now = this.now()
+    const hasLyricSidecar = operation.files.some(file => file.name === staging.sidecarGroup.lyric)
+    return {
+      id: `manual:${getCanonicalKeyFromIdentity(identity)}`,
+      identity,
+      key: getCanonicalKeyFromIdentity(identity),
+      layer: 'external',
+      availability: 'available',
+      relativePath: staging.audioFileName,
+      ...(sandboxCopyPath ? { sandboxCopyPath } : {}),
+      name: metadata.name,
+      singer: metadata.singer,
+      albumName: metadata.albumName,
+      ext: staging.ext,
+      size: operation.size,
+      mtime: operation.mtime,
+      requestedQuality: identity.quality,
+      actualQuality: identity.quality,
+      createdAt: now,
+      completedAt: now,
+      lastAccessedAt: now,
+      sidecars: {
+        metadata: staging.sidecarGroup.metadata,
+        ...(hasLyricSidecar ? { lyric: staging.sidecarGroup.lyric } : {}),
+        covers: staging.sidecarGroup.covers.length ? [...staging.sidecarGroup.covers] : undefined,
+      },
+      status: 'complete',
+      legacy: false,
+    }
+  }
+
+  private async recoverPendingPublicationsInternal() {
+    if (!this.pendingPublications.size) return 0
+    const access = await this.beginExternalAccess()
+    if (!access) return 0
+    try {
+      return await this.recoverPendingPublicationsWithAccess(access)
+    } finally {
+      await access.release().catch(() => {})
+    }
+  }
+
+  private async recoverPendingPublicationsWithAccess(access: ExternalRootAccess) {
+    const stagingRoot = normalizePath(await this.getStagingRoot())
+    let recovered = 0
+    for (const operation of [...this.pendingPublications.values()]) {
+      const stagingDirectory = normalizePath(operation.staging.directory)
+      if (!stagingDirectory.startsWith(`${stagingRoot}/`)) continue
+      try {
+        if (!await this.recoverPendingPublication(operation, access)) continue
+        recovered++
+      } catch {
+        continue
+      }
+    }
+    return recovered
+  }
+
+  private async recoverPendingPublication(operation: PendingPublication, access: ExternalRootAccess) {
+    const missing: Array<{ name: string, size: number }> = []
+    for (const file of operation.files) {
+      const target = await access.stat(file.name).catch(() => null)
+      if (!target) {
+        missing.push(file)
+        continue
+      }
+      if (!target.isFile || target.size !== file.size) return false
+    }
+
+    if (missing.length) {
+      const items: Array<{ sourcePath: string, destinationRelativePath: string }> = []
+      for (const file of missing) {
+        const sourcePath = joinPath(operation.staging.directory, file.name)
+        const source = await this.fs.stat(sourcePath).catch(() => null)
+        if (!source?.isFile || source.size !== file.size) return false
+        items.push({ sourcePath, destinationRelativePath: file.name })
+      }
+      await access.moveItems(items, operation.keepSandboxCopy ? 'copy' : 'move')
+      for (const file of operation.files) {
+        const target = await access.stat(file.name).catch(() => null)
+        if (!target?.isFile || target.size !== file.size) return false
+      }
+    }
+
+    const sandboxRoot = await this.getSandboxRoot()
+    let sandboxCopyPath: string | undefined
+    if (operation.keepSandboxCopy) {
+      await this.fs.mkdirp(sandboxRoot)
+      for (const file of operation.files) {
+        const targetPath = joinPath(sandboxRoot, file.name)
+        const existing = await this.fs.stat(targetPath).catch(() => null)
+        if (existing) {
+          if (!existing.isFile || existing.size !== file.size) return false
+          continue
+        }
+        const sourcePath = joinPath(operation.staging.directory, file.name)
+        const source = await this.fs.stat(sourcePath).catch(() => null)
+        if (!source?.isFile || source.size !== file.size) return false
+        await this.fs.copy(sourcePath, targetPath)
+      }
+      sandboxCopyPath = operation.staging.audioFileName
+    }
+
+    const entry = this.buildExternalEntry(operation, sandboxCopyPath)
+    this.entries.set(entry.id, entry)
+    await this.writeExternalManifest(access).catch(() => {})
+    await this.persistLocal()
+    await this.removePendingPublication(operation.id)
+    await this.removePath(operation.staging.directory).catch(() => {})
+    this.reservedFileNames.delete(operation.staging.audioFileName)
+    emitMediaLibraryEvent({ type: 'library-changed' })
+    return true
+  }
+
   private mergeSandboxCopiesFromEntries(externalEntries: ManualLibraryEntry[]) {
     const existing = [...this.entries.values()]
     const copies = new Map<string, string>()
@@ -507,6 +729,7 @@ export class ManualLibrary {
       return
     }
     try {
+      await this.recoverPendingPublicationsWithAccess(access).catch(() => 0)
       if (!forceScan) {
         this.updateScanProgress({ phase: 'manifest', scanned: 0, total: 0, matched: 0, skipped: 0, done: false })
         const manifestText = await access.readText(EXTERNAL_MANIFEST_PATH).catch(() => null)
@@ -658,6 +881,7 @@ export class ManualLibrary {
     if (!access) return 0
     let published = 0
     try {
+      await this.recoverPendingPublicationsWithAccess(access).catch(() => 0)
       const pending = [...this.entries.values()].filter(entry => entry.layer === 'sandbox' && entry.status === 'fallback-pending-publish')
       for (const entry of pending) {
         try {
@@ -673,7 +897,7 @@ export class ManualLibrary {
           const keepCopy = this.keepSandboxCopy()
           const existingTarget = await access.stat(entry.relativePath).catch(() => null)
           if (existingTarget) {
-            if (existingTarget.size !== entry.size) continue
+            if (!existingTarget.isFile || existingTarget.classification !== 'local' || existingTarget.size !== entry.size) continue
             const metadataText = entry.sidecars.metadata ? await access.readText(entry.sidecars.metadata).catch(() => null) : null
             const metadata = metadataText ? parseMediaSidecarMetadata(metadataText) : null
             if (!metadata?.identity || getCanonicalKeyFromIdentity(metadata.identity) !== entry.key) continue
@@ -691,7 +915,7 @@ export class ManualLibrary {
                 }
                 continue
               }
-              if (!targetStat.isFile) {
+              if (!targetStat.isFile || targetStat.classification !== 'local') {
                 verified = false
                 break
               }
@@ -715,7 +939,7 @@ export class ManualLibrary {
               for (const name of missingTargets) {
                 const targetStat = await access.stat(name).catch(() => null)
                 const sandboxStat = sandboxStats.get(name)
-                if (!targetStat?.isFile || !sandboxStat || targetStat.size !== sandboxStat.size) {
+                if (!targetStat?.isFile || targetStat.classification !== 'local' || !sandboxStat || targetStat.size !== sandboxStat.size) {
                   verified = false
                 }
               }
@@ -735,7 +959,7 @@ export class ManualLibrary {
             let verified = true
             for (const name of files) {
               const target = await access.stat(name).catch(() => null)
-              if (!target?.isFile || target.size !== sandboxStats.get(name)!.size) {
+              if (!target?.isFile || target.classification !== 'local' || target.size !== sandboxStats.get(name)!.size) {
                 verified = false
                 break
               }
@@ -928,126 +1152,168 @@ export class ManualLibrary {
     if (!validateAudioPrefix(staging.ext, prefix, stat.size)) throw new Error('Downloaded file failed audio validation')
 
     const stagedFiles = await this.refreshStagingSidecars(staging)
-    const hasLyricSidecar = stagedFiles.some(file => file.name === staging.sidecarGroup.lyric)
+    const stagedByName = new Map(stagedFiles.map(file => [file.name, file]))
+    const orderedNames = [
+      staging.audioFileName,
+      staging.sidecarGroup.metadata,
+      staging.sidecarGroup.lyric,
+      ...staging.sidecarGroup.covers,
+    ]
+    const orderedFiles: MediaFileStat[] = []
+    for (const name of orderedNames) {
+      const file = stagedByName.get(name)
+      if (!file) continue
+      orderedFiles.push(file)
+      stagedByName.delete(name)
+    }
+    orderedFiles.push(...stagedByName.values())
     const sandboxRoot = await this.getSandboxRoot()
     const externalAccess = await this.beginExternalAccess()
     let entry: ManualLibraryEntry
     if (externalAccess) {
       const keepCopy = this.keepSandboxCopy()
-      if (keepCopy) {
-        await this.fs.mkdirp(sandboxRoot)
-        for (const file of stagedFiles) {
-          if (await this.fs.exists(joinPath(sandboxRoot, file.name))) {
-            await externalAccess.release().catch(() => {})
-            entry = await this.publishSandboxFallback(staging, identity, metadata, stat, true)
-            await this.persistLocal()
-            this.reservedFileNames.delete(staging.audioFileName)
-            emitMediaLibraryEvent({ type: 'library-changed' })
-            return entry
+      try {
+        let fallback = false
+        if (keepCopy) {
+          await this.fs.mkdirp(sandboxRoot)
+          for (const file of orderedFiles) {
+            if (await this.fs.exists(joinPath(sandboxRoot, file.name))) {
+              fallback = true
+              break
+            }
           }
         }
-      }
-      let moveSucceeded = false
-      try {
-        const existingExternal = await externalAccess.stat(staging.audioFileName).catch(() => null)
-        if (existingExternal) throw new Error('External target already exists')
-        const items = stagedFiles.map(file => ({
-          sourcePath: file.path,
-          destinationRelativePath: file.name,
-        }))
-        await externalAccess.moveItems(items, keepCopy ? 'copy' : 'move')
-        moveSucceeded = true
-      } catch {
-        await externalAccess.release().catch(() => {})
-        entry = await this.publishSandboxFallback(staging, identity, metadata, stat, true)
-        await this.persistLocal()
-        this.reservedFileNames.delete(staging.audioFileName)
-        emitMediaLibraryEvent({ type: 'library-changed' })
-        return entry
-      }
-      try {
-        const published = await externalAccess.stat(staging.audioFileName)
-        if (!published || !published.isFile || published.size !== stat.size) throw new Error('External target validation failed')
+        if (!fallback) {
+          for (const file of orderedFiles) {
+            if (await externalAccess.stat(file.name).catch(() => null)) {
+              fallback = true
+              break
+            }
+          }
+        }
+
+        const operation: PendingPublication = {
+          id: `${getCanonicalKeyFromIdentity(identity)}:${this.now()}:${Math.random().toString(36).slice(2)}`,
+          staging: {
+            ...staging,
+            sidecarGroup: {
+              ...staging.sidecarGroup,
+              covers: [...staging.sidecarGroup.covers],
+            },
+          },
+          identity,
+          metadata: { ...metadata },
+          size: stat.size,
+          mtime: stat.mtime,
+          files: orderedFiles.map(file => ({ name: file.name, size: file.size })),
+          keepSandboxCopy: keepCopy,
+        }
+
+        if (!fallback) {
+          await this.addPendingPublication(operation)
+          try {
+            await externalAccess.moveItems(
+              orderedFiles.map(file => ({
+                sourcePath: file.path,
+                destinationRelativePath: file.name,
+              })),
+              keepCopy ? 'copy' : 'move',
+            )
+          } catch (error) {
+            const partial = await this.hasAnyExternalTargets(externalAccess, operation.files)
+            const simulatedCrash = Boolean((error as { simulatedProcessCrash?: boolean } | null)?.simulatedProcessCrash)
+            if (partial || simulatedCrash) throw error
+            await this.removePendingPublication(operation.id)
+            fallback = true
+          }
+        }
+
+        if (fallback) {
+          entry = await this.publishSandboxFallback(staging, identity, metadata, stat, true)
+          await this.persistLocal()
+          this.reservedFileNames.delete(staging.audioFileName)
+          emitMediaLibraryEvent({ type: 'library-changed' })
+          return entry
+        }
+
+        for (const file of operation.files) {
+          const published = await externalAccess.stat(file.name)
+          if (!published?.isFile || published.size !== file.size) {
+            throw new Error('External target validation failed')
+          }
+        }
+
         let sandboxCopyPath: string | undefined
         if (keepCopy) {
-          let allMoved = true
+          let allCopied = true
           const sandboxTargets: string[] = []
           for (const file of stagedFiles) {
             try {
               const target = joinPath(sandboxRoot, file.name)
-              await this.fs.move(file.path, target)
+              await this.fs.copy(file.path, target)
               sandboxTargets.push(target)
             } catch {
-              allMoved = false
+              allCopied = false
               break
             }
           }
-          if (allMoved) {
+          if (allCopied) {
             sandboxCopyPath = staging.audioFileName
           } else {
             for (const target of sandboxTargets) await this.removePath(target).catch(() => {})
           }
         }
-        const now = this.now()
-        entry = {
-          id: `manual:${getCanonicalKeyFromIdentity(identity)}`,
-          identity,
-          key: getCanonicalKeyFromIdentity(identity),
-          layer: 'external',
-          availability: 'available',
-          relativePath: staging.audioFileName,
-          ...(sandboxCopyPath ? { sandboxCopyPath } : {}),
-          name: metadata.name,
-          singer: metadata.singer,
-          albumName: metadata.albumName,
-          ext: staging.ext,
-          size: stat.size,
-          mtime: stat.mtime,
-          requestedQuality: identity.quality,
-          actualQuality: identity.quality,
-          createdAt: now,
-          completedAt: now,
-          lastAccessedAt: now,
-          sidecars: {
-            metadata: staging.sidecarGroup.metadata,
-            ...(hasLyricSidecar ? { lyric: staging.sidecarGroup.lyric } : {}),
-            covers: staging.sidecarGroup.covers.length ? [...staging.sidecarGroup.covers] : undefined,
-          },
-          status: 'complete',
-          legacy: false,
-        }
+        entry = this.buildExternalEntry(operation, sandboxCopyPath)
         this.entries.set(entry.id, entry)
         await this.writeExternalManifest(externalAccess).catch(() => {})
         entry = this.entries.get(entry.id) ?? entry
+        await this.persistLocal()
+        await this.removePendingPublication(operation.id)
         await this.removePath(staging.directory).catch(() => {})
       } finally {
         await externalAccess.release().catch(() => {})
       }
-      if (!moveSucceeded) throw new Error('External publish failed')
     } else {
       entry = await this.publishSandboxFallback(staging, identity, metadata, stat, this.external !== null)
+      await this.persistLocal()
     }
 
-    await this.persistLocal()
     this.reservedFileNames.delete(staging.audioFileName)
     emitMediaLibraryEvent({ type: 'library-changed' })
     return entry
   }
 
-  async getEntryPath(id: string): Promise<string | null> {
+  private async hasAnyExternalTargets(access: ExternalRootAccess, files: Array<{ name: string }>) {
+    for (const file of files) {
+      if (await access.stat(file.name).catch(() => null)) return true
+    }
+    return false
+  }
+
+  async acquireEntryLease(id: string): Promise<ResolvedMedia | null> {
     await this.initialize()
     const entry = this.entries.get(id)
     if (!entry) return null
-    if (entry.layer === 'sandbox') {
-      return joinPath(await this.getSandboxRoot(), entry.relativePath)
+    if (entry.layer === 'external' && entry.status === 'complete') {
+      const access = await this.beginExternalAccess()
+      if (access) {
+        const lease = await this.acquireExternalLease(entry, access)
+        if (lease) {
+          entry.availability = 'available'
+          entry.lastAccessedAt = this.now()
+          return lease
+        }
+      }
     }
-    const access = await this.beginExternalAccess()
-    if (access) {
-      const path = joinPath(access.appRootPath, entry.relativePath)
-      await access.release().catch(() => {})
-      return path
+    const sandboxRelativePath = entry.layer === 'sandbox' ? entry.relativePath : entry.sandboxCopyPath
+    if (sandboxRelativePath) {
+      const lease = await this.acquireSandboxLease(entry, sandboxRelativePath)
+      if (lease) {
+        entry.lastAccessedAt = this.now()
+        return lease
+      }
     }
-    return entry.sandboxCopyPath ? joinPath(await this.getSandboxRoot(), entry.sandboxCopyPath) : null
+    return null
   }
 
   private async publishSandboxFallback(
@@ -1128,7 +1394,7 @@ export class ManualLibrary {
   private async acquireExternalLease(entry: ManualLibraryEntry, access: ExternalRootAccess): Promise<ResolvedMedia | null> {
     const filePath = joinPath(access.appRootPath, entry.relativePath)
     const stat = await access.stat(entry.relativePath).catch(() => null)
-    if (!stat?.isFile) {
+    if (!stat?.isFile || stat.classification !== 'local' || stat.size !== entry.size) {
       await access.release().catch(() => {})
       return null
     }

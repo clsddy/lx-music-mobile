@@ -5161,6 +5161,7 @@ RCT_REMAP_METHOD(statItem, statItem:(NSString *)relativePath resolver:(RCTPromis
       NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
       NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:targetURL.path error:nil];
       if (attributes == nil) return YES;
+      NSString *classification = LXClassifyScannedFile(targetURL);
       BOOL isDirectory = [attributes[NSFileType] isEqualToString:NSFileTypeDirectory];
       NSDate *modificationDate = attributes[NSFileModificationDate] ?: [NSDate dateWithTimeIntervalSince1970:0];
       result = @{
@@ -5170,6 +5171,7 @@ RCT_REMAP_METHOD(statItem, statItem:(NSString *)relativePath resolver:(RCTPromis
         @"isFile": @(!isDirectory),
         @"isDirectory": @(isDirectory),
         @"mtime": @((long long)llround(modificationDate.timeIntervalSince1970 * 1000.0)),
+        @"classification": classification,
       };
       return YES;
     }, &error);

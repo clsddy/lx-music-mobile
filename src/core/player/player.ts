@@ -78,7 +78,12 @@ const currentStreamInfo = {
   quality: null as LX.Quality | null,
 }
 let activeMediaLease: MediaLease | null = null
+let pendingMediaLease: MediaLease | null = null
+let mediaRequestId = 0
 export const releaseActiveMediaLease = () => {
+  mediaRequestId++
+  pendingMediaLease?.release()
+  pendingMediaLease = null
   activeMediaLease?.release()
   activeMediaLease = null
 }
@@ -130,10 +135,12 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
     musicInfo: toggleMusicInfo,
     isRefresh,
     allowToggleSource: false,
+    claimPlayback: true,
   }) : Promise.reject(new Error('not found'))).catch(async() => {
     return getMusicUrlInfo({
       musicInfo,
       isRefresh,
+      claimPlayback: true,
       onToggleSource(mInfo) {
         if (diffCurrentMusicInfo(musicInfo)) return
         setStatusText(global.i18n.t('toggle_source_try'))
@@ -163,7 +170,9 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh?: boolean) => {
   // addLoadTimeout()
   if (!diffCurrentMusicInfo(musicInfo)) return
-  releaseActiveMediaLease()
+  pendingMediaLease?.release()
+  pendingMediaLease = null
+  const requestId = ++mediaRequestId
   if (cancelDelayRetry) cancelDelayRetry()
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
   const currentTimePromise = isRefresh
@@ -172,20 +181,45 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   void getMusicPlayUrl(musicInfo, isRefresh).then(async(result) => {
     if (!result) return
     const currentTime = await currentTimePromise
-    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) {
+    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo) || requestId !== mediaRequestId) {
       result.lease?.release()
       return
     }
-    releaseActiveMediaLease()
-    activeMediaLease = result.lease ?? null
+    const candidateLease = result.lease ?? null
+    const previousLease = activeMediaLease
+    pendingMediaLease = candidateLease
     currentStreamInfo.musicId = musicInfo.id
     currentStreamInfo.url = result.url
     currentStreamInfo.quality = result.quality
     // Pride-lee：记录当前播放音质（下载默认音质跟随它）；iOS：把实际流音质交给 setResource
     setMusicInfo({ quality: getCurrentMusicQuality(musicInfo) })
-    setResource(musicInfo, result.url, currentTime, result.quality)
+    void Promise.resolve().then(async() => await setResource(musicInfo, result.url, currentTime, result.quality))
+      .then((loaded) => {
+        if (requestId !== mediaRequestId) {
+          if (pendingMediaLease === candidateLease) pendingMediaLease = null
+          candidateLease?.release()
+          return
+        }
+        if (pendingMediaLease === candidateLease) pendingMediaLease = null
+        if (!loaded) {
+          candidateLease?.release()
+          return
+        }
+        activeMediaLease = candidateLease
+        if (previousLease && previousLease !== candidateLease) previousLease.release()
+      })
+      .catch((err) => {
+        if (pendingMediaLease === candidateLease) pendingMediaLease = null
+        candidateLease?.release()
+        if (requestId === mediaRequestId) {
+          console.log(err)
+          setStatusText(err?.message as string)
+          global.app_event.error()
+          addDelayNextTimeout()
+        }
+      })
   }).catch((err: any) => {
-    releaseActiveMediaLease()
+    console.log(err)
     setStatusText(err.message as string)
     global.app_event.error()
     addDelayNextTimeout()

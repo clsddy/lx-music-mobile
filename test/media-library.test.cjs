@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const vm = require('node:vm')
 const test = require('node:test')
@@ -187,6 +188,106 @@ class MemoryFs {
   }
 }
 
+class NodeMediaFs {
+  constructor(root) {
+    this.root = root
+  }
+
+  resolve(value) {
+    return path.isAbsolute(value) ? value : path.join(this.root, value)
+  }
+
+  async getSandboxLibraryRoot(savePath) {
+    return normalize(this.resolve(savePath || 'sandbox/download/lxmusic'))
+  }
+
+  async getAppSupportRoot() {
+    return normalize(this.resolve('app-support/lxmusic'))
+  }
+
+  async getOnlineCacheRoot() {
+    return normalize(this.resolve('cache/lxmusic/online'))
+  }
+
+  async exists(value) {
+    return fs.existsSync(this.resolve(value))
+  }
+
+  async stat(value) {
+    const target = this.resolve(value)
+    const info = fs.statSync(target)
+    return {
+      name: path.basename(target),
+      path: normalize(target),
+      size: info.isFile() ? info.size : 0,
+      isFile: info.isFile(),
+      isDirectory: info.isDirectory(),
+      mtime: info.mtimeMs,
+    }
+  }
+
+  async mkdirp(value) {
+    fs.mkdirSync(this.resolve(value), { recursive: true })
+  }
+
+  async readText(value) {
+    try {
+      return fs.readFileSync(this.resolve(value), 'utf8')
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null
+      throw error
+    }
+  }
+
+  async writeText(value, text) {
+    const target = this.resolve(value)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, text, 'utf8')
+  }
+
+  async readPrefix(value, maxBytes) {
+    return fs.readFileSync(this.resolve(value)).subarray(0, maxBytes)
+  }
+
+  async move(source, target) {
+    const from = this.resolve(source)
+    const to = this.resolve(target)
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.renameSync(from, to)
+  }
+
+  async copy(source, target) {
+    const to = this.resolve(target)
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.copyFileSync(this.resolve(source), to)
+  }
+
+  async unlink(value) {
+    fs.rmSync(this.resolve(value), { recursive: true, force: true })
+  }
+
+  async readDir(value) {
+    const directory = this.resolve(value)
+    if (!fs.existsSync(directory)) return []
+    return fs.readdirSync(directory).map(name => {
+      const target = path.join(directory, name)
+      const info = fs.statSync(target)
+      return {
+        name,
+        path: normalize(target),
+        size: info.isFile() ? info.size : 0,
+        isFile: info.isFile(),
+        isDirectory: info.isDirectory(),
+        mtime: info.mtimeMs,
+      }
+    })
+  }
+
+  async getAvailableBytes() {
+    return 1024 * 1024 * 1024
+  }
+}
+
 class MemoryStore {
   constructor() {
     this.values = new Map()
@@ -221,6 +322,7 @@ class FakeExternalBackend {
     this.classifications = new Map(options.classifications ?? [])
     this.failMove = false
     this.scanGate = null
+    this.crashAfterMoves = null
   }
 
   status() {
@@ -289,6 +391,26 @@ class FakeExternalBackend {
         }
       },
       async moveItems(items, mode) {
+        if (backend.crashAfterMoves != null) {
+          const crashAfter = backend.crashAfterMoves
+          backend.crashAfterMoves = null
+          if (crashAfter === 0) {
+            const error = new Error('simulated process crash')
+            error.simulatedProcessCrash = true
+            throw error
+          }
+          for (let index = 0; index < items.length; index++) {
+            const item = items[index]
+            const target = `${backend.appRootPath}/${item.destinationRelativePath}`
+            if (mode === 'copy') await fs.copy(item.sourcePath, target)
+            else await fs.move(item.sourcePath, target)
+            if (index + 1 === crashAfter) {
+              const error = new Error('simulated process crash')
+              error.simulatedProcessCrash = true
+              throw error
+            }
+          }
+        }
         if (backend.failMove) throw new Error('move failed')
         const done = []
         try {
@@ -312,7 +434,12 @@ class FakeExternalBackend {
         for (const relativePath of relativePaths) await fs.unlink(`${backend.appRootPath}/${relativePath}`)
       },
       async stat(relativePath) {
-        return fs.stat(`${backend.appRootPath}/${relativePath}`).catch(() => null)
+        const stat = await fs.stat(`${backend.appRootPath}/${relativePath}`).catch(() => null)
+        if (!stat) return null
+        return {
+          ...stat,
+          classification: backend.classifications.get(relativePath) ?? 'local',
+        }
       },
       async compareItem(relativePath, sourcePath) {
         const target = fs.files.get(`${backend.appRootPath}/${relativePath}`)
@@ -326,6 +453,7 @@ class FakeExternalBackend {
 }
 
 const bytes = (length, fill = 0) => Array.from({ length }, (_, index) => index === 0 ? fill : index % 251)
+const tick = () => new Promise(resolve => setImmediate(resolve))
 
 function validMp3(length = 256) {
   const data = new Uint8Array(length)
@@ -363,6 +491,7 @@ function createEnvironment(options = {}) {
   const { ManualLibrary } = loader.load('src/core/mediaLibrary/manualLibrary.ts')
   const { OnlineCache } = loader.load('src/core/mediaLibrary/onlineCache.ts')
   const { ContentRepository } = loader.load('src/core/mediaLibrary/contentRepository.ts')
+  const { getCanonicalTransferCoordinator } = loader.load('src/core/mediaLibrary/transferCoordinator.ts')
   const manual = new ManualLibrary({
     fs: memoryFs,
     localStore: store,
@@ -385,6 +514,8 @@ function createEnvironment(options = {}) {
     manual,
     cache,
     repository,
+    ManualLibrary,
+    coordinator: getCanonicalTransferCoordinator(),
     setKeepCopy(value) { keepCopy = value },
   }
 }
@@ -423,6 +554,128 @@ test('canonical identity, SHA-256 keys and sidecar lyric names remain exact', ()
   assert.equal(identityModule.getCacheRelativePath('kw:42:flac', 'flac').split('/')[1].length, 69)
 })
 
+test('real file store recovery handles crashes between both index renames', async(t) => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lx-media-store-'))
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }))
+  const loader = createLoader({
+    '@/utils/fs': { extname: value => value.lastIndexOf('.') > 0 ? value.substring(value.lastIndexOf('.') + 1) : '' },
+  })
+  const { FileJsonDocumentStore } = loader.load('src/core/mediaLibrary/fileStore.ts')
+  const { OnlineCache } = loader.load('src/core/mediaLibrary/onlineCache.ts')
+  const { ManualLibrary } = loader.load('src/core/mediaLibrary/manualLibrary.ts')
+  const identityModule = loader.load('src/core/mediaLibrary/identity.ts')
+  const nodeFs = new NodeMediaFs(tempRoot)
+  const storeDirectory = await nodeFs.getAppSupportRoot()
+  const target = `${storeDirectory}/index.json`
+  const backup = `${target}.bak`
+  const temporary = `${target}.tmp-crash`
+
+  const initialStore = new FileJsonDocumentStore(nodeFs, storeDirectory)
+  await initialStore.write('index.json', { revision: 'old' })
+  fs.renameSync(target, backup)
+  fs.writeFileSync(temporary, JSON.stringify({ revision: 'new' }), 'utf8')
+
+  const recoveredStore = new FileJsonDocumentStore(nodeFs, storeDirectory)
+  assert.equal((await recoveredStore.read('index.json')).revision, 'new')
+  assert.equal(JSON.parse(fs.readFileSync(target, 'utf8')).revision, 'new')
+  assert.equal(fs.existsSync(backup), false)
+  assert.equal(fs.existsSync(temporary), false)
+
+  fs.renameSync(target, backup)
+  fs.writeFileSync(temporary, '{broken', 'utf8')
+  const rollbackStore = new FileJsonDocumentStore(nodeFs, storeDirectory)
+  assert.equal((await rollbackStore.read('index.json')).revision, 'new')
+  assert.equal(fs.existsSync(backup), false)
+  assert.equal(fs.existsSync(temporary), false)
+
+  const cacheIdentity = identity('flac', '77')
+  const cacheKey = identityModule.getCanonicalKeyFromIdentity(cacheIdentity)
+  const relativePath = identityModule.getCacheRelativePath(cacheKey, 'flac')
+  const cacheFile = `${await nodeFs.getOnlineCacheRoot()}/${relativePath}`
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true })
+  fs.writeFileSync(cacheFile, Buffer.from(validFlac()))
+  const cacheManifest = {
+    schemaVersion: 1,
+    updatedAt: 2,
+    entries: [{
+      key: cacheKey,
+      identity: cacheIdentity,
+      relativePath,
+      ext: 'flac',
+      size: 256,
+      completedAt: 2,
+      lastAccessedAt: 2,
+      version: 1,
+    }],
+  }
+  await initialStore.write('online-cache-v1.json', { schemaVersion: 1, updatedAt: 1, entries: [] })
+  const cacheTarget = `${storeDirectory}/online-cache-v1.json`
+  fs.renameSync(cacheTarget, `${cacheTarget}.bak`)
+  fs.writeFileSync(`${cacheTarget}.tmp-crash`, JSON.stringify(cacheManifest), 'utf8')
+  const cache = new OnlineCache({
+    fs: nodeFs,
+    localStore: new FileJsonDocumentStore(nodeFs, storeDirectory),
+    getLimitBytes: () => 1024 * 1024,
+  })
+  await cache.initialize()
+  assert.equal(fs.existsSync(cacheFile), true)
+  assert.equal((await cache.getUsage()).entryCount, 1)
+
+  const sandboxRoot = await nodeFs.getSandboxLibraryRoot()
+  const audioName = 'Fallback.flac'
+  await nodeFs.mkdirp(sandboxRoot)
+  fs.writeFileSync(`${sandboxRoot}/${audioName}`, Buffer.from(validFlac()))
+  const fallbackIdentity = identity('flac', '88')
+  const fallbackKey = identityModule.getCanonicalKeyFromIdentity(fallbackIdentity)
+  const metadataName = `${audioName}.lxmeta.json`
+  fs.writeFileSync(`${sandboxRoot}/${metadataName}`, identityModule.encodeMediaSidecarMetadata({
+    schemaVersion: 1,
+    name: 'Fallback',
+    singer: 'Singer',
+    albumName: 'Album',
+    identity: fallbackIdentity,
+    key: fallbackKey,
+  }))
+  const manualManifest = {
+    schemaVersion: 1,
+    entries: [{
+      id: `manual:${fallbackKey}`,
+      identity: fallbackIdentity,
+      key: fallbackKey,
+      layer: 'sandbox',
+      availability: 'available',
+      relativePath: audioName,
+      name: 'Fallback',
+      singer: 'Singer',
+      albumName: 'Album',
+      ext: 'flac',
+      size: 256,
+      mtime: 2,
+      requestedQuality: 'flac',
+      actualQuality: 'flac',
+      createdAt: 1,
+      completedAt: 1,
+      lastAccessedAt: 1,
+      sidecars: { metadata: metadataName },
+      status: 'fallback-pending-publish',
+      legacy: false,
+    }],
+  }
+  await initialStore.write('manual-library-v1.json', { schemaVersion: 1, entries: [] })
+  const manualTarget = `${storeDirectory}/manual-library-v1.json`
+  fs.renameSync(manualTarget, `${manualTarget}.bak`)
+  fs.writeFileSync(`${manualTarget}.tmp-crash`, JSON.stringify(manualManifest), 'utf8')
+  const manual = new ManualLibrary({
+    fs: nodeFs,
+    localStore: new FileJsonDocumentStore(nodeFs, storeDirectory),
+    external: null,
+    getSavePath: () => sandboxRoot,
+  })
+  await manual.initialize()
+  assert.equal(manual.getEntryById(`manual:${fallbackKey}`)?.status, 'fallback-pending-publish')
+  assert.equal(manual.getUsage().fallbackCount, 1)
+})
+
 test('manual publish moves the whole sidecar group to the external root', async() => {
   const env = createEnvironment({ external: { configured: true, available: true } })
   const { staging, id } = await stageAudio(env)
@@ -440,6 +693,72 @@ test('manual publish moves the whole sidecar group to the external root', async(
   const sidecar = JSON.parse(await env.memoryFs.readText(`/external-root/lxmusic/${entry.sidecars.metadata}`))
   assert.equal(sidecar.identity.quality, 'flac')
   assert.equal(sidecar.sidecarGroup.lyric, entry.sidecars.lyric)
+})
+
+test('external publish journal recovers a complete sidecar group after every move boundary', async() => {
+  for (let crashAfter = 0; crashAfter <= 4; crashAfter++) {
+    const env = createEnvironment({ external: { configured: true, available: true } })
+    const { staging, id } = await stageAudio(env)
+    const coverName = `${staging.audioFileName}.lxcover.jpg`
+    const lyricName = staging.sidecarGroup.lyric
+    env.memoryFs.putText(`${staging.directory}/${lyricName}`, '[00:00]Lyric')
+    env.memoryFs.putText(`${staging.directory}/${coverName}`, 'cover')
+    env.external.crashAfterMoves = crashAfter
+
+    await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
+    assert.ok(await env.store.read('publication-journal-v1.json'))
+    assert.equal(await env.memoryFs.exists(staging.directory), true)
+
+    const restarted = new env.ManualLibrary({
+      fs: env.memoryFs,
+      localStore: env.store,
+      external: env.external,
+      getSavePath: () => '/sandbox/download/lxmusic',
+      keepSandboxCopy: () => false,
+      now: () => 1_700_000_000_000,
+    })
+    await restarted.initialize()
+    await restarted.waitForPendingRefresh()
+    const entry = restarted.getEntryById(`manual:${id.source}:${id.musicId}:${id.quality}`)
+    assert.equal(entry?.layer, 'external')
+    assert.equal(entry?.status, 'complete')
+    assert.equal(entry?.sidecars.lyric, lyricName)
+    assert.deepEqual([...entry.sidecars.covers], [coverName])
+    for (const name of [entry.relativePath, entry.sidecars.metadata, lyricName, coverName]) {
+      assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${name}`), true, `crash boundary ${crashAfter}: ${name}`)
+    }
+    assert.equal(await env.memoryFs.exists(staging.directory), false)
+    assert.equal(await env.store.read('publication-journal-v1.json'), null)
+  }
+})
+
+test('external publish recovery completes optional sandbox copies after interruption', async() => {
+  const env = createEnvironment({
+    external: { configured: true, available: true },
+    keepCopy: true,
+  })
+  const { staging, id } = await stageAudio(env)
+  env.memoryFs.putText(`${staging.directory}/${staging.sidecarGroup.lyric}`, '[00:00]Lyric')
+  env.external.crashAfterMoves = 2
+  await assert.rejects(env.manual.publishStaging(staging, id, metadata), /simulated process crash/)
+
+  const restarted = new env.ManualLibrary({
+    fs: env.memoryFs,
+    localStore: env.store,
+    external: env.external,
+    getSavePath: () => '/sandbox/download/lxmusic',
+    keepSandboxCopy: () => true,
+    now: () => 1_700_000_000_000,
+  })
+  await restarted.initialize()
+  await restarted.waitForPendingRefresh()
+  const entry = restarted.getEntryById(`manual:${id.source}:${id.musicId}:${id.quality}`)
+  assert.equal(entry?.layer, 'external')
+  assert.equal(entry?.sandboxCopyPath, entry?.relativePath)
+  for (const name of [entry.relativePath, entry.sidecars.metadata, entry.sidecars.lyric]) {
+    assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${name}`), true)
+    assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${name}`), true)
+  }
 })
 
 test('startup does not block on an external provider scan', async() => {
@@ -668,6 +987,57 @@ test('placeholder and unknown provider files stay unindexed during automatic sca
   assert.equal(explicit.some(entry => entry.relativePath === 'Cloud.mp3'), false)
 })
 
+test('manifest-backed external files are reclassified before any playback lease is returned', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true } })
+  await env.memoryFs.mkdirp(env.external.appRootPath)
+  env.memoryFs.putBytes('/external-root/lxmusic/Cloud.flac', validFlac())
+  env.memoryFs.putText('/external-root/lxmusic/Cloud.flac.lxmeta.json', JSON.stringify({
+    schemaVersion: 1,
+    name: 'Cloud',
+    singer: 'Singer',
+    albumName: 'Album',
+    identity: identity('flac'),
+    key: 'kw:42:flac',
+  }))
+  env.memoryFs.putText('/external-root/lxmusic/.lxmusic/manifest-v1.json', JSON.stringify({
+    schemaVersion: 1,
+    updatedAt: 1,
+    entries: [{
+      id: 'manual:kw:42:flac',
+      identity: identity('flac'),
+      key: 'kw:42:flac',
+      layer: 'external',
+      availability: 'available',
+      relativePath: 'Cloud.flac',
+      name: 'Cloud',
+      singer: 'Singer',
+      albumName: 'Album',
+      ext: 'flac',
+      size: 256,
+      mtime: 1,
+      requestedQuality: 'flac',
+      actualQuality: 'flac',
+      createdAt: 1,
+      completedAt: 1,
+      lastAccessedAt: 1,
+      sidecars: { metadata: 'Cloud.flac.lxmeta.json' },
+      status: 'complete',
+      legacy: false,
+    }],
+  }))
+  await env.manual.initialize()
+  await env.manual.waitForPendingRefresh()
+  assert.equal(env.external.scanCalls, 0)
+
+  env.external.classifications.set('Cloud.flac', 'placeholder')
+  env.external.readPaths.length = 0
+  const releases = env.external.releaseCalls
+  assert.equal(await env.manual.resolveByIdentity(identity('flac')), null)
+  assert.equal(await env.manual.acquireEntryLease('manual:kw:42:flac'), null)
+  assert.equal(env.external.releaseCalls, releases + 2)
+  assert.equal(env.external.readPaths.some(value => value.endsWith('.flac')), false)
+})
+
 test('online cache enforces LRU, single-flight, active leases and cache-only cleanup', async() => {
   let limit = 100
   const env = createEnvironment({ getLimitBytes: () => limit })
@@ -704,6 +1074,37 @@ test('online cache enforces LRU, single-flight, active leases and cache-only cle
   assert.equal(await env.memoryFs.exists('/sandbox/download/lxmusic/Manual.flac'), true)
   limit = 0
   assert.equal(await env.cache.reserveWrite({ identity: identity('flac', '4'), extension: 'flac', expectedSize: 10 }), null)
+})
+
+test('online cache reservation is atomic across concurrent same-key and capacity requests', async() => {
+  const env = createEnvironment({ getLimitBytes: () => 100 })
+  await env.cache.initialize()
+  const gates = []
+  env.memoryFs.getAvailableBytes = () => new Promise(resolve => {
+    gates.push(() => resolve(1024 * 1024 * 1024))
+  })
+
+  const first = env.cache.reserveWrite({ identity: identity('flac', 'same'), extension: 'flac', expectedSize: 60 })
+  const duplicate = env.cache.reserveWrite({ identity: identity('flac', 'same'), extension: 'flac', expectedSize: 60 })
+  await tick()
+  assert.equal(gates.length, 1)
+  gates.shift()()
+  const [reserved, rejected] = await Promise.all([first, duplicate])
+  assert.ok(reserved)
+  assert.equal(rejected, null)
+  await env.cache.abortWrite(reserved.key)
+
+  const left = env.cache.reserveWrite({ identity: identity('flac', 'left'), extension: 'flac', expectedSize: 60 })
+  const right = env.cache.reserveWrite({ identity: identity('flac', 'right'), extension: 'flac', expectedSize: 60 })
+  await tick()
+  assert.equal(gates.length, 1)
+  gates.shift()()
+  await tick()
+  assert.equal(gates.length, 1)
+  gates.shift()()
+  const [leftPlan, rightPlan] = await Promise.all([left, right])
+  assert.ok(leftPlan)
+  assert.equal(rightPlan, null)
 })
 
 test('online cache startup removes partial and orphan files and repairs system-cleared entries', async() => {
@@ -766,38 +1167,49 @@ test('content repository resolves manual before cache and returns a releasable l
   fromManual.release()
 })
 
-test('canonical-key single-flight makes playback wait for manual and FLAC cache transfers', async() => {
+test('canonical-key coordination blocks manual downloads during remote playback while FLAC tees the same transfer', async() => {
   const env = createEnvironment({ external: { configured: true, available: true }, getLimitBytes: () => 1024 * 1024 })
   await env.repository.initialize()
-  let finishManual
-  env.repository.registerManualTransfer('kw:42:flac', new Promise(resolve => { finishManual = resolve }))
-  let manualSettled = false
-  const playbackDuringManual = env.repository.resolveOnline(song('42'), 'flac')
-  playbackDuringManual.then(() => { manualSettled = true })
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(manualSettled, false)
-  const { staging, id } = await stageAudio(env, { identity: identity('flac', '42') })
-  await env.manual.publishStaging(staging, id, metadata)
-  finishManual()
-  const manualLease = await playbackDuringManual
-  assert.equal(manualLease.origin, 'manual-external')
-  manualLease.release()
+  const remote = await env.repository.resolvePlayback(song('42'), 'flac', 'https://example.test/remote.flac')
+  assert.equal(remote.type, 'remote')
 
-  const reservation = await env.cache.reserveWrite({
-    identity: identity('flac', '77'),
-    extension: 'flac',
-    expectedSize: 128,
+  let manualAcquired = false
+  const manualLease = env.coordinator.acquireManual('kw:42:flac').then((lease) => {
+    manualAcquired = true
+    return lease
   })
-  let cacheSettled = false
-  const playbackDuringCacheWrite = env.repository.resolveOnline(song('77'), 'flac')
-  playbackDuringCacheWrite.then(() => { cacheSettled = true })
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(cacheSettled, false)
-  env.memoryFs.putBytes(reservation.finalPath, validFlac(128))
-  await env.cache.commitWrite(reservation.key, 128)
-  const cacheLease = await playbackDuringCacheWrite
-  assert.equal(cacheLease.origin, 'online-cache')
-  cacheLease.release()
+  await tick()
+  assert.equal(manualAcquired, false)
+
+  const cacheSession = await env.repository.reserveNativeFlacCache({ musicInfo: song('42'), quality: 'flac' })
+  assert.ok(cacheSession)
+  env.memoryFs.putBytes(cacheSession.config.finalPath, validFlac(128))
+  assert.equal(await cacheSession.commit(128), true)
+  await tick()
+  assert.equal(manualAcquired, false)
+
+  remote.lease.release()
+  const lease = await manualLease
+  assert.equal(manualAcquired, true)
+  assert.equal(env.cache.hasEntry(identity('flac', '42')), true)
+  lease.release()
+})
+
+test('canonical-key coordination makes remote playback wait for an active manual transfer', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true }, getLimitBytes: () => 1024 * 1024 })
+  await env.repository.initialize()
+  const manualLease = await env.coordinator.acquireManual('kw:43:flac')
+  let resolved = false
+  const playback = env.repository.resolvePlayback(song('43'), 'flac', 'https://example.test/remote.flac').then((result) => {
+    resolved = true
+    return result
+  })
+  await tick()
+  assert.equal(resolved, false)
+  manualLease.release()
+  const result = await playback
+  assert.equal(result.type, 'remote')
+  result.lease.release()
 })
 
 test('cloud scan capability is explicitly disabled and defaults to unknown', async() => {

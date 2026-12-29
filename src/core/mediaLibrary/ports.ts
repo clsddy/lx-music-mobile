@@ -1,4 +1,5 @@
 import type {
+  ExternalEntryClassification,
   ExternalRootStatus,
   ExternalScanPage,
   MediaSidecarMetadata,
@@ -11,6 +12,10 @@ export interface MediaFileStat {
   isFile: boolean
   isDirectory: boolean
   mtime: number
+}
+
+export interface ExternalFileStat extends MediaFileStat {
+  classification: ExternalEntryClassification
 }
 
 export interface MediaFileSystem {
@@ -46,7 +51,7 @@ export interface ExternalRootAccess {
   scanPage: (cursor: string | null, limit: number, includeUnknown: boolean) => Promise<ExternalScanPage>
   moveItems: (items: Array<{ sourcePath: string, destinationRelativePath: string }>, mode: 'move' | 'copy') => Promise<void>
   removeItems: (relativePaths: string[]) => Promise<void>
-  stat: (relativePath: string) => Promise<MediaFileStat | null>
+  stat: (relativePath: string) => Promise<ExternalFileStat | null>
   compareItem: (relativePath: string, sourcePath: string) => Promise<boolean>
   release: () => Promise<void>
 }

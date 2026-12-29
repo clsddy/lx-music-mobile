@@ -94,17 +94,33 @@ export const getMusicUrlInfo = async({
   isRefresh = false,
   onToggleSource,
   allowToggleSource,
+  claimPlayback = false,
 }: {
   musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   isRefresh?: boolean
   quality?: LX.Quality
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
+  claimPlayback?: boolean
 }): Promise<CoreMusicUrlInfo> => {
   const repositoryResult = await resolveRepositoryForMusic(musicInfo)
   if (repositoryResult) return repositoryResult
   if ('progress' in musicInfo) {
-    return getDownloadMusicUrlInfo({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
+    const result = await getDownloadMusicUrlInfo({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
+    const resolvedQuality = result.quality ?? musicInfo.metadata.quality
+    if (claimPlayback && resolvedQuality) {
+      const repository = await getMediaRepository()
+      const playback = await repository.resolvePlayback(musicInfo.metadata.musicInfo, resolvedQuality, result.url)
+      if (playback.type === 'resolved') {
+        return {
+          url: playback.media.filePath,
+          quality: playback.media.quality,
+          lease: playback.media,
+        }
+      }
+      return { url: result.url, quality: resolvedQuality, lease: playback.lease }
+    }
+    return result
   } else if (musicInfo.source == 'local') {
     return getLocalMusicUrlInfo({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
   } else {
@@ -113,6 +129,18 @@ export const getMusicUrlInfo = async({
     const resolvedQuality = result.quality ?? quality ??
       getPlayQuality(settingState.setting['player.playQuality'], resolvedMusicInfo)
     if (resolvedQuality) {
+      if (claimPlayback) {
+        const repository = await getMediaRepository()
+        const playback = await repository.resolvePlayback(resolvedMusicInfo, resolvedQuality, result.url)
+        if (playback.type === 'resolved') {
+          return {
+            url: playback.media.filePath,
+            quality: playback.media.quality ?? resolvedQuality,
+            lease: playback.media,
+          }
+        }
+        return { url: result.url, quality: resolvedQuality, lease: playback.lease }
+      }
       const resolved = await resolveRepositoryOnline({
         musicInfo: resolvedMusicInfo,
         quality: resolvedQuality,

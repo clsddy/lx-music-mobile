@@ -19,6 +19,7 @@ import { writeLyric, writePic, writeMetadata } from '@/utils/localMediaMetadata'
 import { buildLyrics } from '@/utils/lrcTools'
 import { getManualLibrary, getMediaRepository, getOnlineCache } from '@/core/mediaLibrary/runtime'
 import { getCanonicalIdentity, getCanonicalKeyFromIdentity } from '@/core/mediaLibrary/identity'
+import { getCanonicalTransferCoordinator } from '@/core/mediaLibrary/transferCoordinator'
 import { isRejectedTextContentType } from '@/core/mediaLibrary/audioValidation'
 import type { DownloadStaging } from '@/core/mediaLibrary/types'
 
@@ -214,17 +215,17 @@ const ensureAndroidStorageForPublicDownload = async() => {
   throw new Error(global.i18n.t('download_permission_blocked_message'))
 }
 
-const runDownloadMusicToLocal = async(
+const runDownloadMusicToLocalLocked = async(
   musicInfo: LX.Music.MusicInfoOnline,
   selection: DownloadSelection,
   settings: LX.AppSetting,
   taskId: string,
 ) => {
-  await ensureAndroidStorageForPublicDownload()
   const assertActive = () => {
     if (!downloadTaskStates.has(taskId)) throw new Error(global.i18n.t('download_cancelled'))
   }
   assertActive()
+  await ensureAndroidStorageForPublicDownload()
   if (selection.musicId !== musicInfo.id || selection.source !== musicInfo.source) throw new Error(global.i18n.t('download_failed'))
   if (!global.lx.qualityList[musicInfo.source]?.includes(selection.quality)) throw new Error(global.i18n.t('download_quality_unsupported'))
   const { quality, url, ext: resolvedExt } = Date.now() - selection.resolvedAt > 60_000
@@ -245,30 +246,34 @@ const runDownloadMusicToLocal = async(
 
   const existing = await manual.resolveByIdentity(identity)
   if (existing) {
-    existing.release()
-    const path = await manual.getEntryPath(existing.manualEntryId!) ?? ''
-    const existingEntry = existing.manualEntryId ? manual.getEntryById(existing.manualEntryId) : null
-    const existingSize = existingEntry?.size ?? 0
-    updateTaskState(taskId, {
-      filePath: path || existing.filePath,
-      fileName: (path || existing.filePath).split(/\/|\\/).at(-1) ?? '',
-      quality,
-      ext: existingEntry?.ext ?? resolvedExt,
-      status: 'completed',
-      statusText: global.i18n.t('download_success', { path: path || existing.filePath }),
-      progress: 1,
-      downloaded: existingSize,
-      total: existingSize,
-      speed: '',
-      errorMessage: '',
-      manualEntryId: existing.manualEntryId ?? null,
-      jobId: null,
-    })
-    toast(global.i18n.t('download_success', { path: path || existing.filePath }))
-    return path || existing.filePath
+    try {
+      const path = existing.filePath
+      const existingEntry = existing.manualEntryId ? manual.getEntryById(existing.manualEntryId) : null
+      const existingSize = existingEntry?.size ?? 0
+      updateTaskState(taskId, {
+        filePath: path,
+        fileName: path.split(/\/|\\/).at(-1) ?? '',
+        quality,
+        ext: existingEntry?.ext ?? resolvedExt,
+        status: 'completed',
+        statusText: global.i18n.t('download_success', { path }),
+        progress: 1,
+        downloaded: existingSize,
+        total: existingSize,
+        speed: '',
+        errorMessage: '',
+        manualEntryId: existing.manualEntryId ?? null,
+        jobId: null,
+      })
+      toast(global.i18n.t('download_success', { path }))
+      return path
+    } finally {
+      existing.release()
+    }
   }
 
   let cacheLease: Awaited<ReturnType<typeof onlineCache.acquire>> = null
+  let finalLease: Awaited<ReturnType<typeof manual.acquireEntryLease>> = null
   let promotedCacheKey: string | null = null
   let staging: DownloadStaging | null = null
 
@@ -376,7 +381,8 @@ const runDownloadMusicToLocal = async(
       throw new Error(global.i18n.t('download_cancelled'))
     }
     if (promotedCacheKey) await onlineCache.remove(promotedCacheKey).catch(() => false)
-    const finalPath = await manual.getEntryPath(entry.id) ?? staging.audioFileName
+    finalLease = await manual.acquireEntryLease(entry.id)
+    const finalPath = finalLease?.filePath ?? staging.audioFileName
 
     if (Platform.OS === 'android') {
       await scanMusicDownloadFile(finalPath)
@@ -409,7 +415,24 @@ const runDownloadMusicToLocal = async(
     return finalPath
   } finally {
     cacheLease?.release()
+    finalLease?.release()
     if (staging) await manual.releaseStaging(staging).catch(() => {})
+  }
+}
+
+const runDownloadMusicToLocal = async(
+  musicInfo: LX.Music.MusicInfoOnline,
+  selection: DownloadSelection,
+  settings: LX.AppSetting,
+  taskId: string,
+) => {
+  const identityKey = getCanonicalKeyFromIdentity(getCanonicalIdentity(musicInfo, selection.quality))
+  const transferLeasePromise = getCanonicalTransferCoordinator().acquireManual(identityKey)
+  const transferLease = await transferLeasePromise
+  try {
+    return await runDownloadMusicToLocalLocked(musicInfo, selection, settings, taskId)
+  } finally {
+    transferLease.release()
   }
 }
 
@@ -441,7 +464,5 @@ export const downloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, s
       downloadingTasks.delete(taskKey)
     })
   downloadingTasks.set(taskKey, task)
-  const repository = await getMediaRepository()
-  repository.registerManualTransfer(getCanonicalKeyFromIdentity(getCanonicalIdentity(musicInfo, selection.quality)), task)
   return task
 }

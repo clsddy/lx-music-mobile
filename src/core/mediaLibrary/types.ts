@@ -103,6 +103,22 @@ export interface DownloadStaging {
   sidecarGroup: Required<Pick<SidecarGroup, 'metadata' | 'lyric'>> & { covers: string[] }
 }
 
+export interface PendingPublication {
+  id: string
+  staging: DownloadStaging
+  identity: CanonicalIdentity
+  metadata: DownloadMetadataInput
+  size: number
+  mtime: number
+  files: Array<{ name: string, size: number }>
+  keepSandboxCopy: boolean
+}
+
+export interface PublicationJournal {
+  schemaVersion: 1
+  operations: PendingPublication[]
+}
+
 export interface ManualLibraryUsage {
   externalBytes: number
   sandboxBytes: number

@@ -65,19 +65,25 @@ const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time:
   await loadPlaybackResource({ musicInfo, url, time, quality })
 }
 let playPromise = Promise.resolve()
-let actionId = Math.random()
-export const playMusic = (musicInfo: LX.Player.PlayMusic, url: string, time: number, quality?: LX.Quality | null) => {
-  const id = actionId = Math.random()
-  void playPromise.finally(() => {
-    if (id != actionId) return
-    playPromise = handlePlayMusic(musicInfo, url, time, quality).catch((err: Error & { lxHandled?: boolean }) => {
-      console.log(err)
-      if (!err?.lxHandled) {
+let actionId = 0
+export const playMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time: number, quality?: LX.Quality | null): Promise<boolean> => {
+  const id = ++actionId
+  const task = playPromise.then(async() => {
+    if (id != actionId) return false
+    try {
+      await handlePlayMusic(musicInfo, url, time, quality)
+      return true
+    } catch (error) {
+      console.log(error)
+      if (!(error as { lxHandled?: boolean } | null)?.lxHandled) {
         global.app_event.error()
         global.app_event.playerError()
       }
-    })
+      return false
+    }
   })
+  playPromise = task.then(() => undefined, () => undefined)
+  return await task
 }
 
 // let musicId = null

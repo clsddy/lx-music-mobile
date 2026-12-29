@@ -28,6 +28,11 @@ test('document folder access is bookmark-backed, leased and coordinated', () => 
   assert.match(source, /validStableName/)
   assert.match(source, /LXFileSHA256Digest/)
   assert.match(source, /RCT_REMAP_METHOD\(compareItem/)
+  const statItemStart = source.indexOf('RCT_REMAP_METHOD(statItem')
+  const statItemEnd = source.indexOf('RCT_REMAP_METHOD(compareItem', statItemStart)
+  const statItemSource = source.slice(statItemStart, statItemEnd)
+  assert.match(statItemSource, /LXClassifyScannedFile\(targetURL\)/)
+  assert.match(statItemSource, /@"classification": classification/)
 })
 
 test('native FLAC cache publication enforces single-response completeness gates', () => {

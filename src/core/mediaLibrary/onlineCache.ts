@@ -66,6 +66,7 @@ export class OnlineCache {
   private readonly activeLeases = new Map<string, number>()
   private initialized = false
   private initPromise: Promise<void> | null = null
+  private reservationQueue: Promise<unknown> = Promise.resolve()
 
   constructor(options: OnlineCacheOptions) {
     this.fs = options.fs
@@ -156,6 +157,12 @@ export class OnlineCache {
       entries: [...this.entries.values()].sort((a, b) => a.lastAccessedAt - b.lastAccessedAt),
     }
     await this.localStore.write(STORAGE_NAME, manifest)
+  }
+
+  private async enqueueReservation<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.reservationQueue.then(operation, operation)
+    this.reservationQueue = run.then(() => undefined, () => undefined)
+    return await run
   }
 
   private usedBytes() {
@@ -263,6 +270,22 @@ export class OnlineCache {
     expectedSize?: number | null
   }): Promise<NativeFlacCacheConfig | null> {
     await this.initialize()
+    return this.enqueueReservation(async() => await this.reserveWriteInternal({
+      identity,
+      extension,
+      expectedSize,
+    }))
+  }
+
+  private async reserveWriteInternal({
+    identity,
+    extension,
+    expectedSize,
+  }: {
+    identity: CanonicalIdentity
+    extension: string
+    expectedSize?: number | null
+  }): Promise<NativeFlacCacheConfig | null> {
     const limit = this.getLimitBytes()
     if (limit <= 0) return null
     const key = getCanonicalKeyFromIdentity(identity)
