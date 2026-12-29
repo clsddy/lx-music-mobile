@@ -37,6 +37,7 @@ function createLoader(overrides = {}) {
       Buffer,
       setTimeout,
       clearTimeout,
+      global: { lx: { qualityList: {} }, i18n: { t: value => value } },
     }, { filename: resolvedPath })
     return exports
   }
@@ -66,6 +67,19 @@ const makeAccess = ({
     async writeTextAtomic(name, value) {
       files.set(name, Uint8Array.from(Buffer.from(value)))
       writes.push([name, value])
+    },
+    async writeTextIfAbsent(name, value) {
+      if (files.has(name)) return 'exists'
+      files.set(name, Uint8Array.from(Buffer.from(value)))
+      writes.push([name, value])
+      return 'written'
+    },
+    async removeTextIfEquals(name, expected) {
+      if (!files.has(name)) return 'absent'
+      const current = Buffer.from(files.get(name)).toString('utf8')
+      if (current !== expected) return 'conflict'
+      files.delete(name)
+      return 'removed'
     },
     async scanPage(cursor, limit) {
       const all = names()
@@ -117,6 +131,7 @@ test('source archive scan accepts valid local/unknown scripts and skips placehol
     ['unknown.js', '\uFEFF/*\n * @name unknown_source\n */\nconsole.log("unknown")'],
     ['placeholder.js', script],
     ['invalid.js', 'console.log("not a source")'],
+    ['license.js', '/* Copyright 2026 Example */\nconsole.log("license")'],
     ['notes.txt', script],
     ['large.js', script],
     ['lx-source-tampered-000000000000.js', script],
@@ -160,6 +175,23 @@ test('owned source archive writes and removals never overwrite or delete a confl
   assert.equal(files.has(fileName), true)
   assert.equal(writes.length, 0)
 
+  const racingFiles = new Map()
+  const racingAccess = makeAccess({ files: racingFiles, writes })
+  racingAccess.writeTextIfAbsent = async(name) => {
+    racingFiles.set(name, Buffer.from(modified))
+    return 'exists'
+  }
+  assert.equal(await writeOwnedSourceArchive(racingAccess, info, script), 'conflict')
+  assert.equal(Buffer.from(racingFiles.get(fileName)).toString('utf8'), modified)
+
+  racingFiles.set(fileName, script)
+  racingAccess.removeTextIfEquals = async(name) => {
+    racingFiles.set(name, Buffer.from(modified))
+    return 'conflict'
+  }
+  assert.equal(await removeOwnedSourceArchive(racingAccess, info, script), 'conflict')
+  assert.equal(Buffer.from(racingFiles.get(fileName)).toString('utf8'), modified)
+
   files.set(fileName, script)
   assert.equal(await writeOwnedSourceArchive(access, info, script), 'unchanged')
   assert.equal(await removeOwnedSourceArchive(access, info, script), 'removed')
@@ -168,6 +200,8 @@ test('owned source archive writes and removals never overwrite or delete a confl
   const failing = {
     async readText() { throw new Error('provider unavailable') },
     async writeTextAtomic() { throw new Error('must not write') },
+    async writeTextIfAbsent() { throw new Error('must not write') },
+    async removeTextIfEquals() { throw new Error('must not remove') },
     async removeItems() { throw new Error('must not remove') },
   }
   assert.equal(await writeOwnedSourceArchive(failing, info, script), 'failed')
@@ -389,4 +423,53 @@ test('concurrent user API imports are serialized and add the same script once', 
   assert.equal(addCalls, 1)
   assert.equal(first.id, second.id)
   assert.equal(state.list.length, 1)
+})
+
+test('selecting a user API is serialized with removal so no orphan archive is recreated', async() => {
+  const state = { list: [{ id: 'u1', name: 'Fish', sourceHash: 'hash' }] }
+  let infos = [...state.list]
+  const scripts = new Map([['u1', '/*\n * @name Fish\n */\nconsole.log("old")']])
+  const order = []
+  const loader = createLoader({
+    '@/store/userApi': {
+      state,
+      action: {
+        setStatus() {},
+        setUserApiList(list) { state.list = list },
+        addUserApi(info) { state.list.push(info) },
+        setUserApiAllowShowUpdateAlert() {},
+      },
+    },
+    '@/utils/data': {
+      getUserApiList: async() => [...infos],
+      getUserApiScript: async id => {
+        await new Promise(resolve => setImmediate(resolve))
+        return scripts.get(id) ?? null
+      },
+      addUserApi: async() => { throw new Error('unexpected add') },
+      removeUserApi: async ids => {
+        infos = infos.filter(info => !ids.includes(info.id))
+        for (const id of ids) scripts.delete(id)
+        return [...infos]
+      },
+      setUserApiAllowShowUpdateAlert: async() => {},
+    },
+    '@/utils/nativeModules/userApi': { destroy() {}, loadScript() { order.push('load') } },
+    '@/utils/log': { log: { info() {}, warn() {}, error() {} } },
+    './mediaLibrary/sourceArchiveExternal': {
+      archiveSourceScript: async() => { order.push('archive'); return 'written' },
+      removeArchivedSourceScript: async() => { order.push('remove'); return 'removed' },
+    },
+    './mediaLibrary/sourceArchiveState': {
+      addPendingSourceArchiveRemoval: async() => {},
+      removePendingSourceArchiveRemoval: async() => {},
+    },
+  })
+  const api = loader.load('src/core/userApi.ts')
+  await Promise.all([
+    api.setUserApi('u1'),
+    api.removeUserApi(['u1']),
+  ])
+  assert.deepEqual(order, ['load', 'archive', 'remove'])
+  assert.equal(state.list.length, 0)
 })

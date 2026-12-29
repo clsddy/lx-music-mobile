@@ -364,6 +364,20 @@ class FakeExternalBackend {
       async writeTextAtomic(relativePath, value) {
         return fs.writeText(`${backend.appRootPath}/${relativePath}`, value)
       },
+      async writeTextIfAbsent(relativePath, value) {
+        const target = `${backend.appRootPath}/${relativePath}`
+        if (await fs.exists(target)) return 'exists'
+        await fs.writeText(target, value)
+        return 'written'
+      },
+      async removeTextIfEquals(relativePath, expectedValue) {
+        const target = `${backend.appRootPath}/${relativePath}`
+        if (!await fs.exists(target)) return 'absent'
+        const current = await fs.readText(target)
+        if (current !== expectedValue) return 'conflict'
+        await fs.unlink(target)
+        return 'removed'
+      },
       async scanPage(cursor, limit) {
         backend.scanCalls++
         if (backend.scanGate) await backend.scanGate

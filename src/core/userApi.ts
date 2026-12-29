@@ -20,16 +20,15 @@ export const enqueueUserApiOperation = async<T>(operation: () => Promise<T>): Pr
 }
 
 export const setUserApi = async(apiId: string) => {
-  global.lx.qualityList = {}
-  setUserApiStatus(false, 'initing')
-
-  const target = state.list.find(api => api.id === apiId)
-  if (!target) throw new Error('api not found')
-  const script = await getUserApiScript(target.id)
-  loadScript({ ...target, script })
-  void enqueueUserApiOperation(async() => {
+  await enqueueUserApiOperation(async() => {
+    global.lx.qualityList = {}
+    setUserApiStatus(false, 'initing')
+    const target = state.list.find(api => api.id === apiId)
+    if (!target) throw new Error('api not found')
+    const script = await getUserApiScript(target.id)
+    loadScript({ ...target, script })
     await archiveSourceScript(target, script)
-  }).catch(() => {})
+  })
 }
 
 export const destroyUserApi = () => {
