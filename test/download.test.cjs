@@ -181,7 +181,10 @@ function downloaderSetup(options = {}) {
   const manual = {
     async resolveByIdentity() { return null },
     getEntryById(id) { return entries.get(id) ?? null },
-    async getEntryPath(id) { return entries.get(id)?.path ?? null },
+    async acquireEntryLease(id) {
+      const entry = entries.get(id)
+      return entry ? { filePath: entry.path, release() {} } : null
+    },
     async createStagingDownload({ baseName, extension, identityKey }) {
       let fileName = `${baseName}.${extension}`
       let index = 1
@@ -246,7 +249,15 @@ function downloaderSetup(options = {}) {
   }
   const repository = {
     async waitForOnlineWrite(key) { onlineWriteWaits.push(key) },
-    registerManualTransfer(key, transfer) { transferRegistrations.push([key, transfer]) },
+  }
+  const transferCoordinator = {
+    acquireManual(key) {
+      transferRegistrations.push([key, null])
+      if (options.transferGate) {
+        return options.transferGate.then(() => ({ key, kind: 'manual', release() {} }))
+      }
+      return Promise.resolve({ key, kind: 'manual', release() {} })
+    },
   }
   const api = load('src/core/music/downloader.ts', {
     'react-native': { Platform: { OS: 'android' }, Linking: { async openSettings() {} } },
@@ -267,6 +278,9 @@ function downloaderSetup(options = {}) {
     },
     '@/core/mediaLibrary/audioValidation': {
       isRejectedTextContentType(value) { return /^(?:text\/|application\/(?:json|xml))/i.test(value) },
+    },
+    '@/core/mediaLibrary/transferCoordinator': {
+      getCanonicalTransferCoordinator() { return transferCoordinator },
     },
     '@/utils/fs': {
       async ensureMusicDownloadDirectory(savePath) { return savePath },
@@ -343,6 +357,20 @@ test('settings are snapshotted when confirming and metadata switch is respected'
   const result = await pending
   assert.equal(result, '/downloads/Song-320k.mp3')
   assert.equal(setup.tags.length, 0)
+})
+
+test('manual download waits for the canonical-key transfer before starting audio bytes', async() => {
+  let releaseTransfer
+  const transferGate = new Promise(resolve => { releaseTransfer = resolve })
+  const setup = downloaderSetup({ transferGate })
+  const task = setup.downloadMusicToLocal(song(), selection())
+  await tick()
+  assert.equal(setup.downloads.length, 0)
+  releaseTransfer()
+  const result = await task
+  assert.equal(setup.downloads.length, 1)
+  assert.equal(result, '/downloads/Song - Artist.mp3')
+  assert.equal(setup.transferRegistrations.length, 1)
 })
 
 test('concurrent same-name songs and existing files never overwrite one another', async() => {

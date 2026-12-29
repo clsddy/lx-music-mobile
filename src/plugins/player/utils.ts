@@ -106,56 +106,51 @@ export const isTempId = (trackId = global.lx.playerTrackId) => !trackId || tempI
 //   },
 // }
 
-const playMusic = ((fn: (musicInfo: LX.Player.PlayMusic, url: string, time: number, quality?: LX.Quality | null) => void, delay = 800) => {
+interface PendingResourceLoad {
+  musicInfo: LX.Player.PlayMusic
+  url: string
+  time: number
+  resolve: (loaded: boolean) => void
+}
+
+const playMusic = (() => {
+  const delay = 800
+  let queued: PendingResourceLoad | null = null
   let delayTimer: number | null = null
-  let isDelayRun = false
-  let timer: number | null = null
-  let _musicInfo: LX.Player.PlayMusic | null = null
-  let _url = ''
-  let _time = 0
-  let _quality: LX.Quality | null = null
-  return (musicInfo: LX.Player.PlayMusic, url: string, time: number, quality?: LX.Quality | null) => {
-    _musicInfo = musicInfo
-    _url = url
-    _time = time
-    _quality = quality ?? null
-    if (timer) {
-      BackgroundTimer.clearTimeout(timer)
-      timer = null
-    }
-    if (isDelayRun) {
+  let cooldownTimer: number | null = null
+  const execute = (pending: PendingResourceLoad) => {
+    void handlePlayMusic(pending.musicInfo, pending.url, pending.time)
+      .then(pending.resolve, () => { pending.resolve(false) })
+  }
+  return async(musicInfo: LX.Player.PlayMusic, url: string, time: number, _quality?: LX.Quality | null): Promise<boolean> => {
+    return await new Promise((resolve) => {
+      if (queued) queued.resolve(false)
+      queued = null
       if (delayTimer) {
         BackgroundTimer.clearTimeout(delayTimer)
         delayTimer = null
       }
-      timer = BackgroundTimer.setTimeout(() => {
-        timer = null
-        let musicInfo = _musicInfo
-        let url = _url
-        let time = _time
-        let quality = _quality
-        _musicInfo = null
-        _url = ''
-        _time = 0
-        _quality = null
-        isDelayRun = false
-        fn(musicInfo!, url, time, quality)
-      }, delay)
-    } else {
-      isDelayRun = true
-      fn(musicInfo, url, time, quality ?? null)
+      const pending = { musicInfo, url, time, resolve }
+      if (!cooldownTimer) {
+        execute(pending)
+        cooldownTimer = BackgroundTimer.setTimeout(() => {
+          cooldownTimer = null
+        }, 500)
+        return
+      }
+      queued = pending
       delayTimer = BackgroundTimer.setTimeout(() => {
         delayTimer = null
-        isDelayRun = false
-      }, 500)
-    }
+        const next = queued
+        queued = null
+        if (next) execute(next)
+      }, delay)
+    })
   }
-})((musicInfo, url, time, _quality) => {
-  handlePlayMusic(musicInfo, url, time)
-})
+})()
 
-export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duration?: number, quality?: LX.Quality | null) => {
-  playMusic(musicInfo, url, duration ?? 0, quality)
+export const setResource = async(musicInfo: LX.Player.PlayMusic, url: string, duration?: number, quality?: LX.Quality | null) => {
+  return await playMusic(musicInfo, url, duration ?? 0, quality)
 }
 
 export const setPlay = async() => TrackPlayer.play()

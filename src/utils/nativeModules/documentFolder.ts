@@ -1,8 +1,8 @@
 import { NativeModules } from 'react-native'
 import type {
+  ExternalFileStat,
   ExternalFolderBackend,
   ExternalRootAccess,
-  MediaFileStat,
 } from '@/core/mediaLibrary/ports'
 import type {
   ExternalRootStatus,
@@ -49,6 +49,7 @@ interface NativeDocumentFolderModule {
     isFile?: boolean
     isDirectory?: boolean
     mtime?: number
+    classification?: 'local' | 'placeholder' | 'unknown'
   } | null>
   compareItem?: (relativePath: string, sourcePath: string) => Promise<boolean>
 }
@@ -120,7 +121,7 @@ export const createDocumentFolderBackend = (): ExternalFolderBackend | null => {
     async removeItems(relativePaths) {
       return module.removeItems!(relativePaths)
     },
-    async stat(relativePath): Promise<MediaFileStat | null> {
+    async stat(relativePath): Promise<ExternalFileStat | null> {
       const value = await module.statItem!(relativePath)
       if (!value) return null
       return {
@@ -130,6 +131,9 @@ export const createDocumentFolderBackend = (): ExternalFolderBackend | null => {
         isFile: value.isFile !== false,
         isDirectory: value.isDirectory === true,
         mtime: typeof value.mtime === 'number' ? value.mtime : 0,
+        classification: value.classification === 'local' || value.classification === 'placeholder'
+          ? value.classification
+          : 'unknown',
       }
     },
     async compareItem(relativePath, sourcePath) {

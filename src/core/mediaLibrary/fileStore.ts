@@ -2,6 +2,11 @@ import type { JsonDocumentStore, MediaFileSystem } from './ports'
 
 const buildName = (name: string, suffix: string) => `${name}${suffix}`
 
+interface ParsedDocument<T> {
+  value: T
+  valid: true
+}
+
 export class FileJsonDocumentStore implements JsonDocumentStore {
   private readonly directory: string
   private readonly fs: MediaFileSystem
@@ -16,23 +21,88 @@ export class FileJsonDocumentStore implements JsonDocumentStore {
     return `${this.directory}/${name}`.replace(/\/+/g, '/')
   }
 
-  async read<T>(name: string): Promise<T | null> {
-    const value = await this.fs.readText(this.getPath(name)).catch(() => null)
-    if (!value) return null
+  private async enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(operation, operation)
+    this.queue = run.then(() => undefined, () => undefined)
+    return await run
+  }
+
+  private parse<T>(value: string | null): ParsedDocument<T> | null {
+    if (value == null) return null
     try {
-      return JSON.parse(value) as T
+      return { value: JSON.parse(value) as T, valid: true }
     } catch {
       return null
     }
   }
 
+  private async temporaryPaths(target: string) {
+    const directory = target.slice(0, target.lastIndexOf('/')) || '/'
+    const prefix = `${target.slice(target.lastIndexOf('/') + 1)}.tmp-`
+    const items = await this.fs.readDir(directory).catch(() => [])
+    return items
+      .filter(item => item.isFile && item.name.startsWith(prefix))
+      .sort((left, right) => right.name.localeCompare(left.name))
+      .map(item => item.path)
+  }
+
+  private async cleanupTemporary(paths: string[], keep?: string) {
+    for (const path of paths) {
+      if (path === keep) continue
+      await this.fs.unlink(path).catch(() => {})
+    }
+  }
+
+  private async recover<T>(name: string): Promise<T | null> {
+    const target = this.getPath(name)
+    const backup = buildName(target, '.bak')
+    const temporaryPaths = await this.temporaryPaths(target)
+    const targetDocument = this.parse<T>(await this.fs.readText(target).catch(() => null))
+    if (targetDocument) {
+      await this.cleanupTemporary(temporaryPaths)
+      await this.fs.unlink(backup).catch(() => {})
+      return targetDocument.value
+    }
+
+    let recoveredTemporary: { path: string, document: ParsedDocument<T> } | null = null
+    for (const path of temporaryPaths) {
+      const document = this.parse<T>(await this.fs.readText(path).catch(() => null))
+      if (!document) continue
+      recoveredTemporary = { path, document }
+      break
+    }
+    if (recoveredTemporary) {
+      if (await this.fs.exists(target).catch(() => false)) await this.fs.unlink(target).catch(() => {})
+      await this.fs.move(recoveredTemporary.path, target)
+      await this.cleanupTemporary(temporaryPaths, recoveredTemporary.path)
+      await this.fs.unlink(backup).catch(() => {})
+      return recoveredTemporary.document.value
+    }
+
+    const backupDocument = this.parse<T>(await this.fs.readText(backup).catch(() => null))
+    if (backupDocument) {
+      if (await this.fs.exists(target).catch(() => false)) await this.fs.unlink(target).catch(() => {})
+      await this.fs.move(backup, target)
+      await this.cleanupTemporary(temporaryPaths)
+      return backupDocument.value
+    }
+
+    await this.cleanupTemporary(temporaryPaths)
+    return null
+  }
+
+  async read<T>(name: string): Promise<T | null> {
+    return this.enqueue(async() => await this.recover<T>(name))
+  }
+
   async write(name: string, value: unknown): Promise<void> {
-    const run = async() => {
+    const serialized = JSON.stringify(value)
+    return this.enqueue(async() => {
       await this.fs.mkdirp(this.directory)
       const target = this.getPath(name)
       const temporary = `${target}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const backup = buildName(target, '.bak')
-      await this.fs.writeText(temporary, JSON.stringify(value))
+      await this.fs.writeText(temporary, serialized)
       const hasTarget = await this.fs.exists(target)
       if (hasTarget) {
         if (await this.fs.exists(backup)) await this.fs.unlink(backup)
@@ -47,15 +117,17 @@ export class FileJsonDocumentStore implements JsonDocumentStore {
         await this.fs.unlink(temporary).catch(() => {})
         throw error
       }
-      if (hasTarget) await this.fs.unlink(backup).catch(() => {})
-    }
-    this.queue = this.queue.then(run, run)
-    return this.queue.then(() => undefined)
+      await this.fs.unlink(backup).catch(() => {})
+      await this.cleanupTemporary(await this.temporaryPaths(target), temporary)
+    })
   }
 
   async remove(name: string): Promise<void> {
-    const target = this.getPath(name)
-    await this.fs.unlink(target).catch(() => {})
-    await this.fs.unlink(buildName(target, '.bak')).catch(() => {})
+    return this.enqueue(async() => {
+      const target = this.getPath(name)
+      await this.cleanupTemporary(await this.temporaryPaths(target))
+      await this.fs.unlink(target).catch(() => {})
+      await this.fs.unlink(buildName(target, '.bak')).catch(() => {})
+    })
   }
 }

@@ -182,27 +182,33 @@ export default () => {
     if (!item.manualEntryId) return
     const manual = await getManualLibrary()
     const entry = manual.getEntryById(item.manualEntryId)
-    const path = await manual.getEntryPath(item.manualEntryId)
-    if (!entry || !path) {
+    const lease = await manual.acquireEntryLease(item.manualEntryId)
+    if (!entry || !lease) {
+      lease?.release()
       toast(t('setting_download_external_unavailable'), 'long')
       return
     }
-    const musicInfo = {
-      id: path,
-      name: entry.name,
-      singer: entry.singer,
-      source: 'local',
-      interval: null,
-      meta: {
-        albumName: entry.albumName,
-        filePath: path,
-        songId: path,
-        picUrl: '',
-        ext: entry.ext,
-      },
+    try {
+      const path = lease.filePath
+      const musicInfo = {
+        id: path,
+        name: entry.name,
+        singer: entry.singer,
+        source: 'local',
+        interval: null,
+        meta: {
+          albumName: entry.albumName,
+          filePath: path,
+          songId: path,
+          picUrl: '',
+          ext: entry.ext,
+        },
+      }
+      addTempPlayList([{ listId: LIST_IDS.PLAY_LATER, musicInfo, isTop: true }])
+      await playNext().catch(() => {})
+    } finally {
+      lease.release()
     }
-    addTempPlayList([{ listId: LIST_IDS.PLAY_LATER, musicInfo, isTop: true }])
-    playNext().catch(() => {})
   }
 
   const handleRemoveRecord = async(item) => {

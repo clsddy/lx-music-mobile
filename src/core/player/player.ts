@@ -86,7 +86,12 @@ interface PlayUrlInfo {
   lease?: MediaLease
 }
 let activeMediaLease: MediaLease | null = null
+let pendingMediaLease: MediaLease | null = null
+let mediaRequestId = 0
 export const releaseActiveMediaLease = () => {
+  mediaRequestId++
+  pendingMediaLease?.release()
+  pendingMediaLease = null
   activeMediaLease?.release()
   activeMediaLease = null
 }
@@ -123,10 +128,12 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
     musicInfo: toggleMusicInfo,
     isRefresh,
     allowToggleSource: false,
+    claimPlayback: true,
   }) : Promise.reject(new Error('not found'))).catch(async() => {
     return getMusicUrlInfo({
       musicInfo,
       isRefresh,
+      claimPlayback: true,
       onToggleSource(mInfo) {
         if (diffCurrentMusicInfo(musicInfo)) return
         setStatusText(global.i18n.t('toggle_source_try'))
@@ -156,21 +163,47 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh?: boolean) => {
   // addLoadTimeout()
   if (!diffCurrentMusicInfo(musicInfo)) return
-  releaseActiveMediaLease()
+  pendingMediaLease?.release()
+  pendingMediaLease = null
+  const requestId = ++mediaRequestId
   if (cancelDelayRetry) cancelDelayRetry()
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
   void getMusicPlayUrl(musicInfo, isRefresh).then((result) => {
     if (!result) return
-    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) {
+    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo) || requestId !== mediaRequestId) {
       result.lease?.release()
       return
     }
-    releaseActiveMediaLease()
-    activeMediaLease = result.lease ?? null
+    const candidateLease = result.lease ?? null
+    const previousLease = activeMediaLease
+    pendingMediaLease = candidateLease
     setMusicInfo({ quality: getCurrentMusicQuality(musicInfo) })
-    setResource(musicInfo, result.url, playerState.progress.nowPlayTime, result.quality)
+    void Promise.resolve().then(async() => await setResource(musicInfo, result.url, playerState.progress.nowPlayTime, result.quality))
+      .then((loaded) => {
+        if (requestId !== mediaRequestId) {
+          if (pendingMediaLease === candidateLease) pendingMediaLease = null
+          candidateLease?.release()
+          return
+        }
+        if (pendingMediaLease === candidateLease) pendingMediaLease = null
+        if (!loaded) {
+          candidateLease?.release()
+          return
+        }
+        activeMediaLease = candidateLease
+        if (previousLease && previousLease !== candidateLease) previousLease.release()
+      })
+      .catch((err) => {
+        if (pendingMediaLease === candidateLease) pendingMediaLease = null
+        candidateLease?.release()
+        if (requestId === mediaRequestId) {
+          console.log(err)
+          setStatusText(err?.message as string)
+          global.app_event.error()
+          addDelayNextTimeout()
+        }
+      })
   }).catch((err: any) => {
-    releaseActiveMediaLease()
     console.log(err)
     setStatusText(err.message as string)
     global.app_event.error()
