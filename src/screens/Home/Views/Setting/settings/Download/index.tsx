@@ -4,7 +4,6 @@ import { Platform } from 'react-native'
 import SavePath from './SavePath'
 import DownloadQuality from './DownloadQuality'
 import FileNameFormat from './FileNameFormat'
-import AdditionalOptions from './AdditionalOptions'
 import ManualLibraryFolder from './ManualLibraryFolder'
 import KeepSandboxCopy from './KeepSandboxCopy'
 import OnlineCacheSetting from './OnlineCacheSetting'
@@ -17,7 +16,6 @@ export default memo(() => {
       {Platform.OS === 'ios' ? <OnlineCacheSetting /> : null}
       <DownloadQuality />
       <FileNameFormat />
-      <AdditionalOptions />
     </>
   )
 })

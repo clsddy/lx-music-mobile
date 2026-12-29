@@ -8,6 +8,16 @@ import { exitApp, tipDialog } from '@/utils/tools'
 
 // 业务相关工具方法
 
+let settingProfileFresh = false
+
+export const isSettingProfileFresh = () => settingProfileFresh
+
+export const markSettingProfileReady = async() => {
+  if (!settingProfileFresh) return
+  settingProfileFresh = false
+  await saveData(storageDataPrefix.settingsProfileReady, true)
+}
+
 
 const primitiveType = ['string', 'boolean', 'number']
 const checkPrimitiveType = (val: any): boolean => val === null || primitiveType.includes(typeof val)
@@ -78,6 +88,7 @@ export const updateSetting = (setting?: Partial<LX.AppSetting> | null, isInit: b
 
 export const initSetting = async() => {
   let setting: Partial<LX.AppSetting> | null = await getData(storageDataPrefix.setting)
+  let isNewProfile = setting == null
 
 
   // try migrate setting before v1
@@ -86,6 +97,7 @@ export const initSetting = async() => {
   } else {
     const config = await getData<{ setting?: any }>(storageDataPrefixOld.setting)
     if (config != null) {
+      isNewProfile = false
       setting = migrateOldSetting(config)
       try {
         await migrateListData()
@@ -103,6 +115,13 @@ export const initSetting = async() => {
       }
       await removeData(storageDataPrefixOld.setting)
     }
+  }
+  if (isNewProfile) {
+    await saveData(storageDataPrefix.settingsProfileReady, false)
+    settingProfileFresh = true
+  } else {
+    const profileReady = await getData<boolean>(storageDataPrefix.settingsProfileReady)
+    settingProfileFresh = profileReady === false
   }
 
   // console.log(setting)

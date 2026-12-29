@@ -81,6 +81,7 @@ export const storageDataPrefix = {
 
   userApi: '@user_api__',
   pendingSourceArchiveRemovals: '@pending_source_archive_removals',
+  settingsProfileReady: '@settings_profile_ready_v1',
   downloadRootPrompted: '@download_root_prompted',
 } as const
 
