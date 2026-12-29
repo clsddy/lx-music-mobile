@@ -341,7 +341,7 @@ test('fork releases only from the iOS line', () => {
   assert.deepEqual(workflows, workflows.filter(name => name === 'ios-ipa.yml'))
 })
 
-test('package metadata and manual release workflow guards stay consistent', () => {
+test('iOS release workflow stays unsigned and tag-guarded', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'))
   const lock = JSON.parse(fs.readFileSync(path.join(__dirname, '../package-lock.json'), 'utf8'))
   assert.equal(lock.version, pkg.version)
@@ -349,23 +349,17 @@ test('package metadata and manual release workflow guards stay consistent', () =
 
   const iosWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ios-ipa.yml'), 'utf8')
   assert.match(iosWorkflow, /tags:\s*\n\s*- 'ios-v\*'/)
+  assert.match(iosWorkflow, /workflow_dispatch:/)
+  assert.match(iosWorkflow, /permissions:\s*\n\s*contents: read/)
   assert.match(iosWorkflow, /startsWith\(github\.ref, 'refs\/tags\/ios-v'\)/)
   assert.match(iosWorkflow, /tag_name: \$\{\{ github\.ref_name \}\}/)
+  assert.match(iosWorkflow, /npm run verify/)
   assert.match(iosWorkflow, /npm run lint:sound-effect-dsp/)
-  assert.match(iosWorkflow, /npm run test:platform/)
-
-  const setupAction = fs.readFileSync(path.join(__dirname, '../.github/actions/setup/action.yml'), 'utf8')
-  assert.match(setupAction, /npm run test:platform/)
-  assert.match(setupAction, /npm run lint:sound-effect-dsp/)
-
-  const xiaomiWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release-xiaomi.yml'), 'utf8')
-  assert.doesNotMatch(xiaomiWorkflow, /if: github\.ref == 'refs\/heads\/xiaomi'/)
-  assert.match(xiaomiWorkflow, /must be dispatched from the xiaomi branch/)
-  assert.doesNotMatch(xiaomiWorkflow, /LHX Music/)
-
-  for (const name of ['sync-upstream.yml', 'sync-master-to-xiaomi.yml']) {
-    assert.equal(fs.existsSync(path.join(__dirname, `../.github/workflows/${name}`)), false)
-  }
+  assert.match(iosWorkflow, /CODE_SIGNING_ALLOWED=NO/)
+  assert.match(iosWorkflow, /lx-music-mobile-v\$\{PACKAGE_VERSION\}-ios-unsigned\.ipa/)
+  assert.doesNotMatch(iosWorkflow, /IOS_P12_BASE64|IOS_MOBILEPROVISION_BASE64|ios-signed\.ipa|Install signing certificate/)
+  assert.deepEqual(fs.readdirSync(path.join(__dirname, '../.github/workflows')).sort(), ['ios-ipa.yml'])
+  assert.equal(fs.existsSync(path.join(__dirname, '../.github/actions/setup/action.yml')), false)
 })
 
 test('iOS and macOS release links use their platform tag namespaces', async() => {
