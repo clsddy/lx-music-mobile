@@ -26,9 +26,15 @@ export interface ExternalSettingsSyncResult {
   activeSourceId: string | null
 }
 
+let settingsTaskQueue: Promise<void> = Promise.resolve()
 let snapshotWriteTimer: ReturnType<typeof setTimeout> | null = null
-let snapshotWritePending: Promise<void> | null = null
 let snapshotDirty = false
+
+const runSettingsTask = async<T>(task: () => Promise<T> | T): Promise<T> => {
+  const result = settingsTaskQueue.then(task, task)
+  settingsTaskQueue = result.then(() => undefined, () => undefined)
+  return result
+}
 
 const getActiveSourceSnapshot = async(apiId: string): Promise<SettingsActiveSource | null> => {
   if (!apiId) return null
@@ -43,7 +49,7 @@ const getActiveSourceSnapshot = async(apiId: string): Promise<SettingsActiveSour
   }
 }
 
-export const buildCurrentSettingsSnapshot = async(now = Date.now()): Promise<SettingsSnapshotV1> => {
+const buildCurrentSettingsSnapshotRaw = async(now = Date.now()): Promise<SettingsSnapshotV1> => {
   const activeSource = await getActiveSourceSnapshot(settingState.setting['common.apiSource'])
   return createSettingsSnapshot({
     setting: settingState.setting,
@@ -53,8 +59,12 @@ export const buildCurrentSettingsSnapshot = async(now = Date.now()): Promise<Set
   })
 }
 
-export const writeCurrentSettingsSnapshot = async(access: ExternalRootAccess) => {
-  const snapshot = await buildCurrentSettingsSnapshot()
+export const buildCurrentSettingsSnapshot = async(now = Date.now()): Promise<SettingsSnapshotV1> => {
+  return await runSettingsTask(async() => await buildCurrentSettingsSnapshotRaw(now))
+}
+
+const writeCurrentSettingsSnapshotRaw = async(access: ExternalRootAccess) => {
+  const snapshot = await buildCurrentSettingsSnapshotRaw()
   const text = JSON.stringify(snapshot)
   const currentStat = await access.stat(SETTINGS_SNAPSHOT_PATH).catch(() => null)
   const current = currentStat?.isFile && currentStat.size <= SETTINGS_SNAPSHOT_MAX_BYTES
@@ -63,6 +73,10 @@ export const writeCurrentSettingsSnapshot = async(access: ExternalRootAccess) =>
   if (current === text) return false
   await access.writeTextAtomic(SETTINGS_SNAPSHOT_PATH, text)
   return true
+}
+
+export const writeCurrentSettingsSnapshot = async(access: ExternalRootAccess) => {
+  return await runSettingsTask(async() => await writeCurrentSettingsSnapshotRaw(access))
 }
 
 const resolveRestoredActiveSource = async(source: SettingsActiveSource | null) => {
@@ -88,7 +102,7 @@ const filterKnownThemePreferences = async(preferences: Partial<LX.AppSetting>) =
   return filtered
 }
 
-export const applySettingsSnapshot = async(snapshot: ParsedSettingsSnapshot) => {
+const applySettingsSnapshotRaw = async(snapshot: ParsedSettingsSnapshot) => {
   let preferences: Partial<LX.AppSetting> = { ...snapshot.preferences }
   let activeSourceId: string | null = null
   if (snapshot.activeSource) {
@@ -128,8 +142,8 @@ export const applySettingsSnapshot = async(snapshot: ParsedSettingsSnapshot) => 
     return activeSourceId
   } catch (error) {
     await attempt(() => { settingActions.updateSetting(previousSettings) })
-    await attempt(async() => saveData(storageDataPrefix.setting, settingState.setting))
-    await attempt(async() => saveFontSize(previousFontSize))
+    await attempt(async() => { await saveData(storageDataPrefix.setting, settingState.setting) })
+    await attempt(async() => { await saveFontSize(previousFontSize) })
     await attempt(() => {
       global.lx.fontSize = previousGlobalFontSize
       commonActions.setFontSize(previousFontSize)
@@ -142,60 +156,59 @@ export const applySettingsSnapshot = async(snapshot: ParsedSettingsSnapshot) => 
   }
 }
 
+export const applySettingsSnapshot = async(snapshot: ParsedSettingsSnapshot) => {
+  return await runSettingsTask(async() => await applySettingsSnapshotRaw(snapshot))
+}
+
 export const syncExternalSettingsFromAccess = async(
   access: ExternalRootAccess,
 ): Promise<ExternalSettingsSyncResult> => {
-  let restored = false
-  let activeSourceId: string | null = null
-  if (isSettingProfileFresh()) {
-    const stat = await access.stat(SETTINGS_SNAPSHOT_PATH).catch(() => null)
-    if (stat?.isFile && stat.size > 0 && stat.size <= SETTINGS_SNAPSHOT_MAX_BYTES) {
-      const text = await access.readText(SETTINGS_SNAPSHOT_PATH)
-      if (typeof text === 'string' && text.length > 0) {
-        const parsed = parseSettingsSnapshot(text)
-        if (parsed) {
-          activeSourceId = await applySettingsSnapshot(parsed)
-          restored = true
+  return await runSettingsTask(async() => {
+    let restored = false
+    let activeSourceId: string | null = null
+    if (isSettingProfileFresh()) {
+      const stat = await access.stat(SETTINGS_SNAPSHOT_PATH).catch(() => null)
+      if (stat?.isFile && stat.size > 0 && stat.size <= SETTINGS_SNAPSHOT_MAX_BYTES) {
+        const text = await access.readText(SETTINGS_SNAPSHOT_PATH)
+        if (typeof text === 'string' && text.length > 0) {
+          const parsed = parseSettingsSnapshot(text)
+          if (parsed) {
+            activeSourceId = await applySettingsSnapshotRaw(parsed)
+            restored = true
+          }
         }
       }
+      await markSettingProfileReady()
     }
-    await markSettingProfileReady()
-  }
-  await writeCurrentSettingsSnapshot(access).catch(() => {})
-  return { restored, activeSourceId }
+    await writeCurrentSettingsSnapshotRaw(access).catch(() => {})
+    return { restored, activeSourceId }
+  })
 }
 
-export const flushSettingsSnapshotWrite = async() => {
+const flushSettingsSnapshotWriteRaw = async() => {
   if (snapshotWriteTimer != null) {
     clearTimeout(snapshotWriteTimer)
     snapshotWriteTimer = null
   }
   if (!snapshotDirty || isSettingProfileFresh()) return
-  if (snapshotWritePending != null) {
-    await snapshotWritePending.catch(() => {})
-    if (!snapshotDirty) return
-  }
   snapshotDirty = false
-  const task = (async() => {
+  try {
     const backend = createDocumentFolderBackend()
     if (!backend) throw new Error('External folder is not supported')
     const access = await backend.beginAccess()
     try {
-      await writeCurrentSettingsSnapshot(access)
+      await writeCurrentSettingsSnapshotRaw(access)
     } finally {
       await access.release().catch(() => {})
     }
-  })()
-  // eslint-disable-next-line require-atomic-updates
-  snapshotWritePending = task
-  try {
-    await task
   } catch {
     // eslint-disable-next-line require-atomic-updates
     snapshotDirty = true
-  } finally {
-    if (snapshotWritePending === task) snapshotWritePending = null
   }
+}
+
+export const flushSettingsSnapshotWrite = async() => {
+  await runSettingsTask(flushSettingsSnapshotWriteRaw)
 }
 
 export const scheduleSettingsSnapshotWrite = () => {

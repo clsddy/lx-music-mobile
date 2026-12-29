@@ -90,7 +90,7 @@ const makeAccess = (files = new Map()) => {
   }
 }
 
-const createApplyHarness = (failureStage = null) => {
+const createApplyHarness = (failureStage = null, options = {}) => {
   const defaults = createLoader().load('src/config/defaultSetting.ts').default
   const initialSetting = {
     ...defaults,
@@ -112,11 +112,18 @@ const createApplyHarness = (failureStage = null) => {
   const languages = []
   const themes = []
   const updates = []
-  let fresh = true
+  let fresh = options.initialFresh !== false
   let readyCalls = 0
+  let updateCalls = 0
   let saveDataCalls = 0
+  let saveFontCalls = 0
+  let fontActionCalls = 0
   let getThemeCalls = 0
+  let languageCalls = 0
   let themeSetCalls = 0
+  let releaseSaveData = null
+  let markSaveDataStarted
+  const saveDataStarted = new Promise(resolve => { markSaveDataStarted = resolve })
 
   const loader = createLoader({
     '@/config/constant': {
@@ -136,15 +143,22 @@ const createApplyHarness = (failureStage = null) => {
       saveData: async(key, value) => {
         saves.push({ key, value: { ...value } })
         saveDataCalls++
+        if (options.deferFirstSave && saveDataCalls === 1) {
+          markSaveDataStarted()
+          await new Promise(resolve => { releaseSaveData = resolve })
+        }
         if (failureStage === 'saveData' && saveDataCalls === 1) throw new Error('saveData failed')
+        if (failureStage === 'rollbackFailures' && saveDataCalls === 2) throw new Error('rollback saveData failed')
       },
     },
     '@/store/setting/action': {
       __esModule: true,
       default: {
         updateSetting(partial) {
+          updateCalls++
           updates.push({ ...partial })
           settingState.setting = { ...settingState.setting, ...partial }
+          if (failureStage === 'updateSetting' && updateCalls === 1) throw new Error('updateSetting failed')
         },
       },
     },
@@ -153,7 +167,11 @@ const createApplyHarness = (failureStage = null) => {
     '@/store/common/action': {
       __esModule: true,
       default: {
-        setFontSize(size) { commonState.fontSize = size },
+        setFontSize(size) {
+          fontActionCalls++
+          commonState.fontSize = size
+          if (failureStage === 'setFontSize' && fontActionCalls === 1) throw new Error('setFontSize failed')
+        },
       },
     },
     '@/store/theme/action': {
@@ -162,7 +180,10 @@ const createApplyHarness = (failureStage = null) => {
         setTheme(theme) {
           themeSetCalls++
           themes.push(theme.id)
-          if (failureStage === 'setTheme' && themeSetCalls === 1) throw new Error('setTheme failed')
+          if ((failureStage === 'setTheme' || failureStage === 'rollbackFailures') && themeSetCalls === 1) {
+            throw new Error('setTheme failed')
+          }
+          if (failureStage === 'rollbackFailures' && themeSetCalls === 2) throw new Error('rollback setTheme failed')
         },
       },
     },
@@ -179,18 +200,22 @@ const createApplyHarness = (failureStage = null) => {
     },
     '@/lang/i18n': {
       setLanguage(locale) {
+        languageCalls++
         languages.push(locale)
         i18n.locale = locale
+        if (failureStage === 'setLanguage' && languageCalls === 1) throw new Error('setLanguage failed')
       },
     },
     '@/utils/data': {
       getUserApiList: async() => [],
       saveFontSize: async size => {
+        saveFontCalls++
         savedFonts.push(size)
-        if (failureStage === 'saveFontSize' && size === 1.2) throw new Error('saveFontSize failed')
+        if (failureStage === 'saveFontSize' && saveFontCalls === 1) throw new Error('saveFontSize failed')
+        if (failureStage === 'rollbackFailures' && saveFontCalls === 2) throw new Error('rollback saveFontSize failed')
       },
     },
-    '@/utils/nativeModules/documentFolder': { createDocumentFolderBackend: () => null },
+    '@/utils/nativeModules/documentFolder': { createDocumentFolderBackend: () => options.backend ?? null },
   }, { lx: globalLx, i18n })
 
   const snapshot = {
@@ -219,6 +244,8 @@ const createApplyHarness = (failureStage = null) => {
     languages,
     themes,
     updates,
+    saveDataStarted,
+    releaseSaveData: () => { releaseSaveData?.() },
     get readyCalls() { return readyCalls },
     get fresh() { return fresh },
   }
@@ -581,12 +608,24 @@ test('oversized external snapshot is rejected from stat before reading its conte
 })
 
 test('settings snapshot application rolls back settings, storage, font, language, and theme at every failure stage', async() => {
-  for (const stage of ['saveData', 'saveFontSize', 'getTheme', 'setTheme']) {
+  const expectedErrors = {
+    rollbackFailures: /setTheme failed/,
+  }
+  for (const stage of [
+    'updateSetting',
+    'saveData',
+    'saveFontSize',
+    'setFontSize',
+    'getTheme',
+    'setLanguage',
+    'setTheme',
+    'rollbackFailures',
+  ]) {
     const harness = createApplyHarness(stage)
     const { applySettingsSnapshot } = harness.loader.load('src/core/settingsSync.ts')
     await assert.rejects(
       () => applySettingsSnapshot(harness.snapshot),
-      new RegExp(`${stage} failed`),
+      expectedErrors[stage] ?? new RegExp(`${stage} failed`),
       stage,
     )
     assert.equal(harness.settingState.setting['player.volume'], 0.4, stage)
@@ -622,6 +661,72 @@ test('external restore keeps profile pending and leaves snapshot untouched when 
   assert.deepEqual(access.writes, [])
   assert.equal(harness.settingState.setting['player.volume'], 0.4)
   assert.equal(harness.commonState.fontSize, 0.9)
+})
+
+test('overlapping settings imports serialize and a failed earlier import cannot overwrite a later success', async() => {
+  const harness = createApplyHarness('saveFontSize', { deferFirstSave: true })
+  const { applySettingsSnapshot } = harness.loader.load('src/core/settingsSync.ts')
+  const snapshotA = {
+    ...harness.snapshot,
+    preferences: { ...harness.snapshot.preferences, 'player.volume': 0.8 },
+  }
+  const snapshotB = {
+    ...harness.snapshot,
+    preferences: {
+      ...harness.snapshot.preferences,
+      'player.volume': 0.6,
+      'download.quality': '128k',
+    },
+    fontSize: 1.1,
+  }
+  const first = applySettingsSnapshot(snapshotA)
+  await harness.saveDataStarted
+  const second = applySettingsSnapshot(snapshotB)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(harness.settingState.setting['player.volume'], 0.8)
+  assert.equal(harness.updates.length, 1)
+  harness.releaseSaveData()
+  const results = await Promise.allSettled([first, second])
+  assert.equal(results[0].status, 'rejected')
+  assert.equal(results[1].status, 'fulfilled')
+  assert.equal(harness.settingState.setting['player.volume'], 0.6)
+  assert.equal(harness.settingState.setting['download.quality'], '128k')
+  assert.equal(harness.commonState.fontSize, 1.1)
+  assert.equal(harness.saves.at(-1).value['player.volume'], 0.6)
+  assert.equal(harness.savedFonts.at(-1), 1.1)
+})
+
+test('snapshot flush waits for an in-flight import and never persists rolled-back settings', async() => {
+  const files = new Map()
+  const access = makeAccess(files)
+  const harness = createApplyHarness('saveFontSize', {
+    deferFirstSave: true,
+    initialFresh: false,
+    backend: { beginAccess: async() => access },
+  })
+  const {
+    applySettingsSnapshot,
+    flushSettingsSnapshotWrite,
+    scheduleSettingsSnapshotWrite,
+  } = harness.loader.load('src/core/settingsSync.ts')
+  const { parseSettingsSnapshot, SETTINGS_SNAPSHOT_PATH } = harness.loader.load('src/core/settingsSnapshot.ts')
+
+  scheduleSettingsSnapshotWrite()
+  const importing = applySettingsSnapshot(harness.snapshot)
+  await harness.saveDataStarted
+  const flushing = flushSettingsSnapshotWrite()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(access.writes, [])
+  harness.releaseSaveData()
+  await assert.rejects(importing, /saveFontSize failed/)
+  await flushing
+
+  const written = parseSettingsSnapshot(Buffer.from(files.get(SETTINGS_SNAPSHOT_PATH)).toString('utf8'))
+  assert.equal(written.preferences['player.volume'], 0.4)
+  assert.equal(written.preferences['download.quality'], '320k')
+  assert.equal(written.preferences['theme.id'], 'green')
+  assert.equal(written.preferences['common.langId'], 'zh_cn')
+  assert.equal(written.fontSize, 0.9)
 })
 
 test('settings snapshot apply drops theme identifiers that are not installed on this device', async() => {
