@@ -247,7 +247,8 @@ const runDownloadMusicToLocal = async(musicInfo: LX.Music.MusicInfoOnline, selec
     let invalidResponse = false
 
     const job = downloadFile(url, savePath, {
-      background: true,
+      // iOS 模拟器不支持后台 NSURLSession；App 也未实现后台会话回调，先使用前台下载会话
+      background: Platform.OS !== 'ios',
       headers: buildMusicDownloadHeaders(musicInfo),
       progressInterval: 500,
       begin: ({ jobId, contentLength, headers }) => {
