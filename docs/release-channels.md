@@ -1,56 +1,48 @@
 # Release Channels
 
-## Existing channels
+## 当前发布策略
 
-| Channel | Package ID | New update branch | Release tag | Compatibility note |
-| --- | --- | --- | --- | --- |
-| `standard` | `cn.toside.music.mobile` | `main` | `v*` on Android, `ios-v*` on iOS | 旧 Q-1515 / Pride-lee 安装包仍读取各自 fork 的 `master` |
-| `luna` | `com.luna.music` | `xiaomi` | `v*-xiaomi-luna` | 旧安装包读取旧 fork 的 `xiaomi`；新仓库尚未迁移该分支 |
-| `kuwo` | `cn.kuwo.player` | `xiaomi` | `v*-xiaomi-kuwo` | 同上，新仓库准备好 `xiaomi` feed 前不要分发新构建 |
+本 fork 当前只发布 **iOS**，唯一发布线是 `ios` 分支：
 
-`src/utils/version.js` 按实际包名查找渠道。修改仓库、包名或分支前，必须先确认真实安装包会请求哪个 URL。
+- 分发方式：**无签名侧载**（用户自行签名安装）。
+- 发布 tag：`ios-vX.Y.Z`，必须打在 `ios` 分支已通过验证的提交上。
+- 发布工作流：仅 `.github/workflows/ios-ipa.yml`，由人工推送 `ios-v*` tag 触发；普通 CI 只读，发布 job 仅获得最小 `contents: write`。
+- Release 资产：只上传 `lx-music-mobile-vX.Y.Z-ios-unsigned.ipa`。
+- Bundle ID：固定为 `cn.toside.music.mobile`。
+- 更新 feed：`ios` 分支上的 `publish/version.json`；`release-channels.json` 中 standard 的 `updateBranch` 为 `ios`。
 
-本地 `master` 是旧 Q-1515 快照，`origin/master` 是上游 v1.9.4 的起点，都不是 `clsddy/lx-music-mobile` 的发布 feed。新构建只读取上表中的新分支。
+## 不发布或仅历史保留的平台
 
-## Update feed risks
+- Android standard (`v*`)：本 fork 不再提供 Android APK 发布，旧 `release.yml` 已移除。`main` 中保留的 Android 代码仅来自上游/共享基线，不代表发布承诺。
+- 旧小米通道（`luna` / `kuwo`，`xiaomi` 分支）：仅保留在旧仓库作历史兼容与回滚。新仓库没有 `xiaomi` 分支，不创建 `v*-xiaomi-*` Release。`release-channels.json` 中 luna/kuwo 两项只为共享代码和测试兼容保留，不表示本 fork 发布它们。
+- macOS：尚未实现，先完成 `docs/macos-spike.md`，当前不创建 `macos` 分支或 `macos-v*` 发布线。
+- 旧 Q-1515 / Pride-lee 安装包仍读取各自旧 fork 的 `master` / `xiaomi` feed；改本仓库 remote 或配置不会自动迁移旧客户端。旧远端和旧 Release 只读保留，直到确定手动升级或桥接方案。
 
-当前 `publish/version.json` 是分支级共享文件，而 Android、iOS 和未来 macOS 的发布节奏可能不同。若共享 feed 先宣告一个版本，但某个平台 tag 尚未上传，客户端可能跳到不存在的 Release。
+## Update feed
 
-在新增 macOS 发布或拆分独立更新清单之前：
-
-- 不提前修改共享 feed 宣告尚未完成所有目标平台发布的版本。
-- iOS/macOS 的平台 tag 必须在宣告版本前创建并验证资产。
-- 平台发布清单必须显式记录 `platform`、`tag`、版本、资产名和校验值。
-- 新客户端应读取平台清单；旧客户端通过兼容 feed 平滑升级。
-
-## Repository migration
-
-`clsddy/lx-music-mobile` 是正式发行仓库。迁移不是只改 `git remote`：
-
-1. 核对所有现有包名、bundle ID、签名身份、更新分支、tag 和 Release 资产。
-2. 把仓库历史、本地分支、平台 tag、Release 资产说明和 Actions secrets 迁移到正式仓库。
-3. 先推送带正确 `publish/version.json` 的 `main` 和 `ios`；`luna`、`kuwo` 继续由旧渠道维护，直到新仓库建立 `xiaomi` 兼容分支和 feed。
-4. 旧安装包不会因正式仓库改名而自动切换更新地址；如需自动迁移，必须在旧渠道发布桥接版本，否则保留手动升级路径。
-5. 保留旧远端为只读归档；确认旧客户端有升级路径后再退役兼容 ref。
+- 新 iOS 客户端读取 `https://raw.githubusercontent.com/clsddy/lx-music-mobile/ios/publish/version.json` 及 jsDelivr 镜像，更新弹窗的“打开 Release”跳转到 `ios-vX.Y.Z`。
+- 推荐顺序：1）在 `ios` 上提升 `package.json` 版本、更新 `publish/changeLog.md`；2）推送 `ios` 分支；3）推送 `ios-vX.Y.Z` tag，等待 `ios-ipa.yml` 成功并核对 Release 资产；4）再把 `publish/version.json` 更新到该版本并推送 `ios`。
+- 在 Release 尚不存在时不要把 `publish/version.json` 指向该版本；feed 必须始终指向已经可下载的 `ios-v*` Release。
+- 当前只有 iOS 一个发布平台，不再维护 Android/Xiaomi/macOS 的多平台 feed 矩阵。
 
 ## iOS distribution (decided)
 
 当前正式分发方式：**无签名侧载**。
 
-- `ios-vX.Y.Z` 的 GitHub Release 只发布无签名 IPA：`lx-music-mobile-vX.Y.Z-ios-unsigned.ipa`，由用户自行签名并安装；当前不把 App Store、TestFlight 或 ad-hoc 作为官方分发渠道。
-- 无签名构建与可选签名构建统一使用 `PRODUCT_BUNDLE_IDENTIFIER=cn.toside.music.mobile`。不能让两种构建使用不同 bundle ID，否则更新检查、发布页匹配和覆盖安装行为会不一致。
-- `ios-ipa.yml` 中带 Secrets 的签名构建只作为可选 Actions artifact，不进入正式 Release；`publish-ios-ipa` 只上传无签名 IPA。
-- 若未来改为 ad-hoc、TestFlight 或 App Store，先更新本节、`AGENTS.md` 与工作流的签名、权限和发布配置，再启用对应路径。
+- `ios-vX.Y.Z` 的 GitHub Release 只发布无签名 IPA：`lx-music-mobile-vX.Y.Z-ios-unsigned.ipa`，由用户自行签名并安装；不把 App Store、TestFlight 或 ad-hoc 作为官方渠道。
+- `PRODUCT_BUNDLE_IDENTIFIER=cn.toside.music.mobile`，构建不执行 Apple 代码签名，也不需要 Apple 签名 Secrets。
+- `ios-ipa.yml` 只保留无签名构建和 unsigned IPA 的发布步骤。
+- 若未来改为 ad-hoc、TestFlight 或 App Store，先更新本节、`AGENTS.md`、更新 feed 策略与工作流的签名/权限配置，再启用对应路径。
 
 macOS 仍需在工程落地前决定 Developer ID 签名、公证和分发方式。
 
 ## Release checklist
 
-- [ ] 目标分支通过 `npm run verify`
-- [ ] 对应平台构建通过
-- [ ] `package.json` 版本、更新清单和变更日志一致
-- [ ] 目标 tag 在远端尚不存在
-- [ ] 平台 Release 资产已全部上传并通过校验
-- [ ] iOS 正式 Release 只包含无签名 IPA（当前无签名侧载策略）
-- [ ] 兼容 feed 不会指向不存在或不完整的 Release
-- [ ] 维护者手动 push 分支和 tag
+- [ ] 共享改动已进入 `main` 并合入 `ios`，`main` 与 `ios` 工作区均干净
+- [ ] `npm ci` 与 `npm run verify` 通过
+- [ ] `npm run verify:ios` 通过
+- [ ] `package.json` 的 `version` / `versionCode` 与 `publish/changeLog.md` 已准备
+- [ ] `ios` 分支已推送，目标 tag `ios-vX.Y.Z` 在远端尚不存在
+- [ ] 推送 `ios-vX.Y.Z` 后 `ios-ipa.yml` 成功，确认 Release 只有 `lx-music-mobile-vX.Y.Z-ios-unsigned.ipa`
+- [ ] Release 成功后再更新并推送 `ios` 上的 `publish/version.json`
+- [ ] 不推送 `v*`、`v*-xiaomi-*` 或 `macos-v*` tag

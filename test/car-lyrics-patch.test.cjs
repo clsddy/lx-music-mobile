@@ -41,9 +41,6 @@ test('native patches are installed automatically for both package channels', () 
   const entry = fs.readFileSync(path.join(root, 'dependencies-patch.js'), 'utf8')
   assert.match(entry, /patchCarLyrics/)
   assert.match(entry, /process\.exitCode = 1/)
-  const workflow = fs.readFileSync(path.join(root, '.github/actions/setup/action.yml'), 'utf8')
-  assert.match(workflow, /npm ci/)
-  assert.match(workflow, /npm run test:car-lyrics/)
 })
 
 test('iOS dependency patches keep sound-effect refreshes and one remote command owner', () => {

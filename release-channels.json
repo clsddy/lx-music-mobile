@@ -1,7 +1,7 @@
 {
   "standard": {
     "applicationId": "cn.toside.music.mobile",
-    "updateBranch": "main",
+    "updateBranch": "ios",
     "releaseSuffix": ""
   },
   "luna": {
