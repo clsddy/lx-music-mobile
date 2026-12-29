@@ -5083,6 +5083,105 @@ RCT_REMAP_METHOD(writeTextAtomic, writeTextAtomic:(NSString *)relativePath value
   });
 }
 
+RCT_REMAP_METHOD(writeTextIfAbsent, writeTextIfAbsent:(NSString *)relativePath value:(NSString *)value resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *safePath = LXValidatedDocumentRelativePath(relativePath);
+  if (safePath == nil) {
+    NSError *invalid = LXError(@"root_invalid_path", @"Invalid external folder relative path");
+    reject(@"root_invalid_path", invalid.localizedDescription, invalid);
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    __block NSString *result = @"failed";
+    BOOL success = LXRunDocumentRootOperation(YES, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
+      NSURL *parentURL = targetURL.URLByDeletingLastPathComponent;
+      if (![[NSFileManager defaultManager] createDirectoryAtURL:parentURL withIntermediateDirectories:YES attributes:nil error:operationError]) return NO;
+      NSData *data = [(value ?: @"") dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+      __block NSError *coordinationError = nil;
+      __block NSError *writeError = nil;
+      __block NSString *status = nil;
+      NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+      [coordinator coordinateWritingItemAtURL:targetURL options:0 error:&coordinationError byAccessor:^(NSURL *newURL) {
+        if ([[NSFileManager defaultManager] fileExistsAtPath:newURL.path]) {
+          status = @"exists";
+          return;
+        }
+        if ([data writeToURL:newURL options:NSDataWritingWithoutOverwriting error:&writeError]) {
+          status = @"written";
+        }
+      }];
+      if (coordinationError != nil || writeError != nil) {
+        if (operationError != NULL) *operationError = coordinationError ?: writeError;
+        return NO;
+      }
+      result = status ?: @"failed";
+      return YES;
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_write_failed", error.localizedDescription ?: @"Failed to write external folder file", error);
+      return;
+    }
+    resolve(result);
+  });
+}
+
+RCT_REMAP_METHOD(removeTextIfEquals, removeTextIfEquals:(NSString *)relativePath expectedValue:(NSString *)expectedValue resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  NSString *safePath = LXValidatedDocumentRelativePath(relativePath);
+  if (safePath == nil) {
+    NSError *invalid = LXError(@"root_invalid_path", @"Invalid external folder relative path");
+    reject(@"root_invalid_path", invalid.localizedDescription, invalid);
+    return;
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    __block NSString *result = @"failed";
+    NSData *expectedData = [(expectedValue ?: @"") dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+    BOOL success = LXRunDocumentRootOperation(NO, ^BOOL(NSURL *rootURL, NSURL *appRootURL, NSError **operationError) {
+      NSURL *targetURL = [appRootURL URLByAppendingPathComponent:safePath isDirectory:NO];
+      if (![[NSFileManager defaultManager] fileExistsAtPath:targetURL.path]) {
+        result = @"absent";
+        return YES;
+      }
+      __block NSError *coordinationError = nil;
+      __block NSError *readError = nil;
+      __block NSError *removeError = nil;
+      __block NSString *status = nil;
+      NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+      [coordinator coordinateWritingItemAtURL:targetURL options:NSFileCoordinatorWritingForDeleting error:&coordinationError byAccessor:^(NSURL *newURL) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:newURL.path]) {
+          status = @"absent";
+          return;
+        }
+        if (![LXClassifyScannedFile(newURL) isEqualToString:@"local"]) {
+          status = @"failed";
+          return;
+        }
+        NSData *current = [NSData dataWithContentsOfURL:newURL options:0 error:&readError];
+        if (current == nil) return;
+        if (![current isEqualToData:expectedData]) {
+          status = @"conflict";
+          return;
+        }
+        if ([[NSFileManager defaultManager] removeItemAtURL:newURL error:&removeError]) {
+          status = @"removed";
+        }
+      }];
+      if (coordinationError != nil || readError != nil || removeError != nil) {
+        if (operationError != NULL) *operationError = coordinationError ?: readError ?: removeError;
+        return NO;
+      }
+      result = status ?: @"failed";
+      return YES;
+    }, &error);
+    if (!success) {
+      reject(error.userInfo[@"code"] ?: @"root_remove_failed", error.localizedDescription ?: @"Failed to remove external folder file", error);
+      return;
+    }
+    resolve(result);
+  });
+}
+
 RCT_REMAP_METHOD(moveItems, moveItems:(NSArray *)items mode:(NSString *)mode resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
   BOOL copy = [mode isEqualToString:@"copy"];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{

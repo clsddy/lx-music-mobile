@@ -60,6 +60,14 @@ test('File Provider storage uses dataless flags to separate local files from pla
   assert.match(source, /\(fileStat\.st_flags & SF_DATALESS\) != 0 \? @"placeholder" : @"local"/)
 })
 
+test('native source archive ownership uses exclusive create and compare-before-remove coordination', () => {
+  assert.match(source, /RCT_REMAP_METHOD\(writeTextIfAbsent/)
+  assert.match(source, /NSDataWritingWithoutOverwriting/)
+  assert.match(source, /RCT_REMAP_METHOD\(removeTextIfEquals/)
+  assert.match(source, /\[current isEqualToData:expectedData\]/)
+  assert.match(source, /\[LXClassifyScannedFile\(newURL\) isEqualToString:@"local"\]/)
+})
+
 test('native FLAC cache publication enforces single-response completeness gates', () => {
   assert.match(source, /httpResponse\.statusCode == 200/)
   assert.match(source, /contentRange\.length == 0/)
