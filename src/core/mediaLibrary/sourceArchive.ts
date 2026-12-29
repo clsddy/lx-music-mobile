@@ -83,18 +83,8 @@ export const writeOwnedSourceArchive = async(
 ): Promise<SourceArchiveWriteResult> => {
   const normalized = normalizeSourceScript(script)
   const fileName = getSourceArchiveFileName(info, normalized)
-  let result: 'written' | 'exists' | 'failed'
   try {
-    result = await access.writeTextIfAbsent(fileName, normalized)
-  } catch {
-    return 'failed'
-  }
-  if (result === 'written') return 'written'
-  if (result !== 'exists') return 'failed'
-  try {
-    const current = await access.readText(fileName)
-    if (current == null) return 'failed'
-    return normalizeSourceScript(current) === normalized ? 'unchanged' : 'conflict'
+    return await access.writeTextIfAbsent(fileName, normalized)
   } catch {
     return 'failed'
   }
@@ -119,6 +109,15 @@ export const removeOwnedSourceArchiveByHash = async(
   fileName: string,
   sourceHash: string,
 ): Promise<SourceArchiveRemoveResult> => {
+  let stat
+  try {
+    stat = await access.stat(fileName)
+  } catch {
+    return 'failed'
+  }
+  if (!stat?.isFile) return 'absent'
+  if (stat.classification === 'placeholder') return 'failed'
+  if (stat.classification !== 'local') return 'conflict'
   let current: string | null
   try {
     current = await access.readText(fileName)

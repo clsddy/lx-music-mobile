@@ -48,7 +48,7 @@ export interface ExternalRootAccess {
   rootId: string
   readText: (relativePath: string) => Promise<string | null>
   writeTextAtomic: (relativePath: string, value: string) => Promise<void>
-  writeTextIfAbsent: (relativePath: string, value: string) => Promise<'written' | 'exists' | 'failed'>
+  writeTextIfAbsent: (relativePath: string, value: string) => Promise<'written' | 'unchanged' | 'conflict' | 'failed'>
   removeTextIfEquals: (relativePath: string, expectedValue: string) => Promise<'removed' | 'absent' | 'conflict' | 'failed'>
   scanPage: (cursor: string | null, limit: number, includeUnknown: boolean) => Promise<ExternalScanPage>
   moveItems: (items: Array<{ sourcePath: string, destinationRelativePath: string }>, mode: 'move' | 'copy') => Promise<void>

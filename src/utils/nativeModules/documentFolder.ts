@@ -40,7 +40,7 @@ interface NativeDocumentFolderModule {
   }>
   readText?: (relativePath: string) => Promise<string | null>
   writeTextAtomic?: (relativePath: string, value: string) => Promise<void>
-  writeTextIfAbsent?: (relativePath: string, value: string) => Promise<'written' | 'exists'>
+  writeTextIfAbsent?: (relativePath: string, value: string) => Promise<'written' | 'unchanged' | 'conflict'>
   removeTextIfEquals?: (relativePath: string, expectedValue: string) => Promise<'removed' | 'absent' | 'conflict'>
   moveItems?: (items: Array<{ sourcePath: string, destinationRelativePath: string }>, mode: 'move' | 'copy') => Promise<void>
   removeItems?: (relativePaths: string[]) => Promise<void>

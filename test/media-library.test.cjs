@@ -366,7 +366,10 @@ class FakeExternalBackend {
       },
       async writeTextIfAbsent(relativePath, value) {
         const target = `${backend.appRootPath}/${relativePath}`
-        if (await fs.exists(target)) return 'exists'
+        if (await fs.exists(target)) {
+          const current = await fs.readText(target)
+          return current === value ? 'unchanged' : 'conflict'
+        }
         await fs.writeText(target, value)
         return 'written'
       },
