@@ -317,21 +317,20 @@ test('native package identity and provider are not hard-coded', () => {
   assert.ok(constants.includes('APP_PROVIDER_NAME = `${APP_PACKAGE_NAME}.provider`'))
 })
 
-test('upstream version dispatch is disabled for fork releases', () => {
-  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/publish-version-info.yml'), 'utf8')
-  assert.match(workflow, /^  dispatch:\s*\n(?:    #.*\r?\n)*    if: github\.repository == 'lyswhut\/lx-music-mobile'\s*$/m)
-})
-
-test('standard release keeps its explicit identity and existing signing configuration', () => {
-  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8')
-  assert.match(workflow, /assembleRelease -PlxReleaseChannel=standard/)
-  assert.match(workflow, /release-channel\.cjs verify standard/)
-  for (const key of ['STORE_FILE_BASE64', 'STORE_FILE', 'KEY_ALIAS', 'PASSWORD', 'KEY_PASSWORD']) {
-    assert.ok(workflow.includes(`secrets.MASTER_KEYSTORE_${key} || secrets.KEYSTORE_${key}`))
+test('fork releases only from the iOS line', () => {
+  assert.equal(channels.standard.updateBranch, 'ios')
+  const workflowDir = path.join(__dirname, '../.github/workflows')
+  const workflows = fs.existsSync(workflowDir) ? fs.readdirSync(workflowDir).sort() : []
+  for (const name of [
+    'release.yml',
+    'release-xiaomi.yml',
+    'beta-pack.yml',
+    'build-test.yml',
+    'publish-version-info.yml',
+    'sync-upstream.yml',
+    'sync-master-to-xiaomi.yml',
+  ]) {
+    assert.equal(workflows.includes(name), false, `${name} must not be active`)
   }
-  assert.match(workflow, /draft: \$\{\{ inputs\.draft == true \}\}/)
-  assert.match(workflow, /target_commitish: \$\{\{ github\.sha \}\}/)
-  assert.match(workflow, /fail_on_unmatched_files: true/)
-  assert.doesNotMatch(workflow, /^\s+uses: pkgdeps\/git-tag-action/m)
-  assert.match(workflow, /refs\/tags\/v\$\{PACKAGE_VERSION\}/)
+  assert.deepEqual(workflows, workflows.filter(name => name === 'ios-ipa.yml'))
 })

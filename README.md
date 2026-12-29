@@ -16,7 +16,7 @@
 
 ## 关于本仓库（非官方下游 fork）
 
-本仓库是 **[lyswhut/lx-music-mobile](https://github.com/lyswhut/lx-music-mobile)** 的独立下游发行 fork，由 `clsddy` 维护，不是上游官方项目。我们只读参考上游稳定版本，不向上游推送分支、标签或 PR；Release、Issue 和平台适配均以本 fork 为准。
+本仓库是 **[lyswhut/lx-music-mobile](https://github.com/lyswhut/lx-music-mobile)** 的独立下游发行 fork，由 `clsddy` 维护，不是上游官方项目。我们只读参考上游稳定版本，不向上游推送分支、标签或 PR；Release、Issue 和平台适配均以本 fork 为准。**当前只发布 iOS（无签名 IPA 侧载）**；Android 代码只作为上游与共享基线保留，本 fork 不发布 APK。
 
 ### 相对上游的主要改动
 
@@ -35,28 +35,14 @@
 
 ## 开发与发布
 
-- `main` 是通用基线：上游稳定版 + 已审核的通用改动。
-- `ios` 是当前 iOS 集成线；macOS 先完成可行性验证，再决定并入单一 Apple 线或独立分支。
-- 上游只读，只合并发布 tag；同步和发布都先在临时分支验证，再由维护者手动推送分支与平台标签。
-- 发布标签按平台隔离：Android 使用 `v*`，iOS 使用 `ios-v*`，未来 macOS 使用 `macos-v*`。
-- `master` 和 `xiaomi` 在兼容期只用于已有安装版本的更新 feed，不作为新的开发分支。
+- `main` 是上游同步与共享代码基线：上游稳定版 + 已审核的通用改动；**不用于发布**。
+- `ios` 是唯一集成分支与发布线；共享改动先进入 `main`，再合入 `ios`，发布版本在 `ios` 上准备。
+- 上游只读，只合并稳定 tag；验证通过后由维护者手动推送 `ios` 与 `ios-vX.Y.Z` tag。
+- 唯一发布工作流是 `.github/workflows/ios-ipa.yml`；Release 只包含 `ios-vX.Y.Z` 下的无签名 IPA。
+- 新构建的更新检查读取 `ios` 分支的 `publish/version.json`；先让 tag/Release 成功，再推进 feed。
+- 历史 `master` / `xiaomi` 与旧小米通道仅保留在旧仓库作兼容与回滚参考；新仓库不再构建或发布 Android 包。
 
 开发、验证与同步流程见 [docs/development.md](docs/development.md)、[docs/upstream-sync.md](docs/upstream-sync.md) 和 [docs/release-channels.md](docs/release-channels.md)。
-
-### 小米后屏版的两个包名
-
-`xiaomi` 分支每次发版会同时构建两组 APK，历史 release 会继续保留：
-
-| 版本 | Android 包名 | Release 标签 | APK 文件后缀 |
-|------|-------------|--------------|-------------|
-| 汽水包名版 | `com.luna.music` | `v{版本}-xiaomi-luna` | `-xiaomi-luna.apk` |
-| 酷我包名版 | `cn.kuwo.player` | `v{版本}-xiaomi-kuwo` | `-xiaomi-kuwo.apk` |
-
-应用从实际安装包名选择通道，检查对应 release 是否已发布，只下载同一包名的更新；安装前还会再次校验 APK 包名。两个版本可以共存，设置和歌单相互独立，且分别与对应官方应用包名冲突。后屏兼容性需要设备实测。
-
-旧版 `v1.8.7-xiaomi` 使用汽水包名，`v1.9.1-xiaomi` 使用酷我包名，但两者写死了同一个更新地址。请手动下载对应包名的 `v1.9.2` 或更高版本覆盖安装一次，后续即可保持所安装的通道更新。同包名且签名一致时无需卸载；跨包名迁移请先备份再恢复。
-
-本地构建可以使用 `gradlew.bat assembleRelease -PlxReleaseChannel=luna` 或 `-PlxReleaseChannel=kuwo`。通道配置集中在 `release-channels.json`，主线默认构建 `standard`，仍使用 `cn.toside.music.mobile`。
 
 ---
 
@@ -67,11 +53,11 @@
 - React Native
 - Redux
 
-已支持的平台：
+发布与平台状态：
 
-- Android 5 及以上
-- iOS（`ios` 分支）
-- macOS（规划中，先完成 `docs/macos-spike.md` 的可行性验证）
+- iOS：当前唯一发布平台（`ios` 分支，无签名 IPA 侧载）
+- Android：仅保留上游/共享代码，本 fork 不发布 APK
+- macOS：规划中，先完成 `docs/macos-spike.md` 的可行性验证
 
 *桌面版项目地址：<https://github.com/lyswhut/lx-music-desktop>*<br>
 *LX Music 项目发展调整与新项目计划：https://github.com/lyswhut/lx-music-desktop/issues/1912*
