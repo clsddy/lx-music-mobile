@@ -80,6 +80,7 @@ export const storageDataPrefix = {
   dislikeList: '@dislike_list',
 
   userApi: '@user_api__',
+  pendingSourceArchiveRemovals: '@pending_source_archive_removals',
   soundEffectEQPresetList: '@sound_effect_eq_preset_list',
   soundEffectConvolutionPresetList: '@sound_effect_convolution_preset_list',
   downloadRootPrompted: '@download_root_prompted',

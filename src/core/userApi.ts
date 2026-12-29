@@ -3,10 +3,21 @@ import { addUserApi, getUserApiList, getUserApiScript, removeUserApi as removeUs
 import { destroy, loadScript } from '@/utils/nativeModules/userApi'
 import { log as writeLog } from '@/utils/log'
 import { sha256Hex } from '@/utils/sha256'
-import { normalizeSourceScript } from './mediaLibrary/sourceArchive'
+import { getSourceArchiveFileName, normalizeSourceScript } from './mediaLibrary/sourceArchive'
 import { archiveSourceScript, removeArchivedSourceScript } from './mediaLibrary/sourceArchiveExternal'
+import {
+  addPendingSourceArchiveRemoval,
+  removePendingSourceArchiveRemoval,
+} from './mediaLibrary/sourceArchiveState'
 
-const MAX_USER_API_COUNT = 20
+export const MAX_USER_API_COUNT = 20
+
+let userApiQueue: Promise<void> = Promise.resolve()
+export const enqueueUserApiOperation = async<T>(operation: () => Promise<T>): Promise<T> => {
+  const run = userApiQueue.then(operation, operation)
+  userApiQueue = run.then(() => undefined, () => undefined)
+  return await run
+}
 
 export const setUserApi = async(apiId: string) => {
   global.lx.qualityList = {}
@@ -16,7 +27,9 @@ export const setUserApi = async(apiId: string) => {
   if (!target) throw new Error('api not found')
   const script = await getUserApiScript(target.id)
   loadScript({ ...target, script })
-  void archiveSourceScript(target, script).catch(() => {})
+  void enqueueUserApiOperation(async() => {
+    await archiveSourceScript(target, script)
+  }).catch(() => {})
 }
 
 export const destroyUserApi = () => {
@@ -32,7 +45,7 @@ export const setUserApiList: typeof action['setUserApiList'] = (list) => {
   action.setUserApiList(list)
 }
 
-export const importUserApi = async(script: string, options: { archive?: boolean } = {}) => {
+export const importUserApiInQueue = async(script: string, options: { archive?: boolean } = {}) => {
   if (!state.list.length) action.setUserApiList(await getUserApiList())
   const normalized = normalizeSourceScript(script)
   const hash = sha256Hex(normalized)
@@ -43,7 +56,8 @@ export const importUserApi = async(script: string, options: { archive?: boolean 
         existing = api
         break
       }
-      const saved = await getUserApiScript(api.id).catch(() => null)
+      if (api.sourceHash) continue
+      const saved = await getUserApiScript(api.id)
       if (saved && sha256Hex(normalizeSourceScript(saved)) === hash) {
         existing = api
         break
@@ -51,27 +65,43 @@ export const importUserApi = async(script: string, options: { archive?: boolean 
     }
   }
   if (existing) {
-    if (options.archive !== false) await archiveSourceScript(existing, normalized).catch(() => {})
+    if (options.archive !== false) await archiveSourceScript(existing, normalized)
     return existing
   }
   if (state.list.length >= MAX_USER_API_COUNT) throw new Error(global.i18n.t('user_api_max_tip'))
   const info = await addUserApi(normalized)
   action.addUserApi(info)
-  if (options.archive !== false) await archiveSourceScript(info, normalized).catch(() => {})
+  if (options.archive !== false) await archiveSourceScript(info, normalized)
   return info
 }
 
+export const importUserApi = async(script: string, options: { archive?: boolean } = {}) => {
+  return await enqueueUserApiOperation(async() => {
+    return await importUserApiInQueue(script, options)
+  })
+}
+
 export const removeUserApi = async(ids: string[]) => {
-  const targets = state.list.filter(api => ids.includes(api.id))
-  const archiveTargets = await Promise.all(targets.map(async(api) => ({
-    api,
-    script: await getUserApiScript(api.id).catch(() => null),
-  })))
-  const list = await removeUserApiFromStore(ids)
-  action.setUserApiList(list)
-  for (const target of archiveTargets) {
-    if (target.script) await removeArchivedSourceScript(target.api, target.script).catch(() => {})
-  }
+  await enqueueUserApiOperation(async() => {
+    const targets = state.list.filter(api => ids.includes(api.id))
+    const archiveTargets = await Promise.all(targets.map(async(api) => ({
+      api,
+      script: await getUserApiScript(api.id),
+    })))
+    const list = await removeUserApiFromStore(ids)
+    action.setUserApiList(list)
+    for (const target of archiveTargets) {
+      if (!target.script) continue
+      const normalized = normalizeSourceScript(target.script)
+      const fileName = getSourceArchiveFileName(target.api, normalized)
+      const result = await removeArchivedSourceScript(target.api, target.script)
+      if (result === 'failed') {
+        await addPendingSourceArchiveRemoval(fileName, sha256Hex(normalized))
+      } else {
+        await removePendingSourceArchiveRemoval(fileName)
+      }
+    }
+  })
 }
 
 export const setUserApiAllowShowUpdateAlert = async(id: string, enable: boolean) => {

@@ -1,40 +1,49 @@
 import { createDocumentFolderBackend } from '@/utils/nativeModules/documentFolder'
 import type { ExternalRootAccess } from './ports'
-import { getSourceArchiveFileName, normalizeSourceScript } from './sourceArchive'
+import {
+  removeOwnedSourceArchive,
+  type SourceArchiveRemoveResult,
+  type SourceArchiveWriteResult,
+  writeOwnedSourceArchive,
+} from './sourceArchive'
 
-const withExternalAccess = async(operation: (access: ExternalRootAccess) => Promise<void>) => {
+const withExternalAccess = async<T>(
+  operation: (access: ExternalRootAccess) => Promise<T>,
+  failure: T,
+): Promise<T> => {
   const backend = createDocumentFolderBackend()
-  if (!backend) return false
+  if (!backend) return failure
   let access: Awaited<ReturnType<typeof backend.beginAccess>>
   try {
     access = await backend.beginAccess()
   } catch {
-    return false
+    return failure
   }
   try {
-    await operation(access)
-    return true
+    return await operation(access)
+  } catch {
+    return failure
   } finally {
     await access.release().catch(() => {})
   }
 }
 
-export const archiveSourceScript = async(info: LX.UserApi.UserApiInfo, script: string) => {
-  const normalized = normalizeSourceScript(script)
-  const fileName = getSourceArchiveFileName(info, normalized)
-  return withExternalAccess(async(access) => {
-    const current = await access.readText(fileName).catch(() => null)
-    if (current === normalized) return
-    await access.writeTextAtomic(fileName, normalized)
-  }).catch(() => false)
+export const archiveSourceScript = async(
+  info: LX.UserApi.UserApiInfo,
+  script: string,
+): Promise<SourceArchiveWriteResult> => {
+  return await withExternalAccess(
+    async(access) => await writeOwnedSourceArchive(access, info, script),
+    'failed',
+  )
 }
 
-export const removeArchivedSourceScript = async(info: LX.UserApi.UserApiInfo, script: string) => {
-  const normalized = normalizeSourceScript(script)
-  const fileName = getSourceArchiveFileName(info, normalized)
-  return withExternalAccess(async(access) => {
-    const current = await access.readText(fileName).catch(() => null)
-    if (current == null) return
-    await access.removeItems([fileName])
-  }).catch(() => false)
+export const removeArchivedSourceScript = async(
+  info: LX.UserApi.UserApiInfo,
+  script: string,
+): Promise<SourceArchiveRemoveResult> => {
+  return await withExternalAccess(
+    async(access) => await removeOwnedSourceArchive(access, info, script),
+    'failed',
+  )
 }
