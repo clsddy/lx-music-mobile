@@ -9,16 +9,31 @@ const { patch } = require('../scripts/patch-download-timeouts.cjs')
 const root = path.join(__dirname, '..')
 
 function setup(options = {}) {
-  const state = { versionInfo: { status: 'idle', newVersion: { version: '1.9.5' }, errorMessage: '' } }
+  const state = {
+    versionInfo: {
+      status: 'idle',
+      version: '1.9.4',
+      newVersion: { version: '1.9.5' },
+      errorMessage: '',
+    },
+  }
   let downloads = 0
   let installs = 0
+  let versionRequests = 0
+  let modals = 0
   let finishDownload
+  const releases = []
   const mocks = {
-    '@/utils': { compareVer() {} },
+    '@/utils': { compareVer(a, b) { return a == b ? 0 : a > b ? 1 : -1 } },
     '@/utils/version': {
-      // 合并 iOS 适配后 version.ts 会按平台分流更新流程，这里按 Android 走应用内更新
-      isInternalUpdateSupported: true,
-      async openReleasePage() {},
+      isInternalUpdateSupported: options.isInternalUpdateSupported ?? true,
+      async openReleasePage(version) {
+        releases.push(version)
+      },
+      async getVersionInfo() {
+        versionRequests++
+        return options.versionInfo ?? { version: '1.9.5', desc: '', history: [] }
+      },
       async downloadNewVersion(version, progress) {
         downloads++
         progress(100, 50)
@@ -33,12 +48,20 @@ function setup(options = {}) {
     '@/store/version/action': { default: {
       setVersionInfo(info) { Object.assign(state.versionInfo, info) },
       setProgress(info) { state.progress = info },
+      setVisibleModal(showModal) { state.showModal = showModal },
     } },
     '@/store/version/state': { default: state },
-    '@/utils/data': {},
-    '@/navigation': {},
+    '@/utils/data': {
+      async getIgnoreVersion() { return '' },
+      async getIgnoreVersionFailTipTime() { return 0 },
+      saveIgnoreVersion() {},
+      saveIgnoreVersionFailTipTime() {},
+    },
+    '@/navigation': {
+      showVersionModal() { modals++ },
+    },
     'react-native-navigation': {},
-    '@/utils/tools': {},
+    '@/utils/tools': { toast() {} },
   }
   const exports = {}
   const source = ts.transpileModule(fs.readFileSync(path.join(root, 'src/core/version.ts'), 'utf8'), {
@@ -48,7 +71,16 @@ function setup(options = {}) {
     exports, Error, console,
     require(name) { assert.ok(name in mocks, name); return mocks[name] },
   })
-  return { api: exports, state, downloads: () => downloads, installs: () => installs, finish: () => finishDownload() }
+  return {
+    api: exports,
+    state,
+    downloads: () => downloads,
+    installs: () => installs,
+    releases: () => releases,
+    versionRequests: () => versionRequests,
+    modals: () => modals,
+    finish: () => finishDownload(),
+  }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
@@ -96,6 +128,23 @@ test('invalid or missing APKs allow re-downloading instead of endlessly retrying
     await tick()
     assert.equal(updater.downloads(), 2)
   }
+})
+
+test('iOS still checks for updates and opens the release page instead of downloading an APK', async() => {
+  const updater = setup({ isInternalUpdateSupported: false })
+
+  await updater.api.checkUpdate()
+  assert.equal(updater.versionRequests(), 1)
+  assert.equal(updater.state.versionInfo.status, 'idle')
+  assert.equal(updater.state.versionInfo.newVersion.version, '1.9.5')
+  assert.equal(updater.state.versionInfo.isLatest, false)
+  assert.equal(updater.modals(), 1)
+
+  updater.api.downloadUpdate()
+  await tick()
+  assert.deepEqual(updater.releases(), ['1.9.5'])
+  assert.equal(updater.downloads(), 0)
+  assert.equal(updater.installs(), 0)
 })
 
 test('native downloader redirects retain configured connection and read timeouts', () => {

@@ -475,9 +475,10 @@ final class LXEqualizerAudioMixController {
     }
 
     private func makeAudioProcessingTap() -> MTAudioProcessingTap? {
+        let retainedClientInfo = Unmanaged.passRetained(self).toOpaque()
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(self).toOpaque()),
+            clientInfo: retainedClientInfo,
             init: { _, clientInfo, tapStorageOut in
                 tapStorageOut.pointee = clientInfo
             },
@@ -523,7 +524,10 @@ final class LXEqualizerAudioMixController {
             kMTAudioProcessingTapCreationFlag_PostEffects,
             &tap
         )
-        guard status == noErr else { return nil }
+        guard status == noErr else {
+            Unmanaged<LXEqualizerAudioMixController>.fromOpaque(retainedClientInfo).release()
+            return nil
+        }
 #if compiler(>=6.3)
         return tap
 #else

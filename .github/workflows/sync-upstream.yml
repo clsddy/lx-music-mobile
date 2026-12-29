@@ -1,15 +1,12 @@
 name: Sync Upstream
 
-# 自动同步上游 lyswhut/lx-music-mobile 到本仓库 master
-# 触发方式：
-#   1) schedule：每天 UTC 18:00（北京次日 02:00）执行一次
-#   2) workflow_dispatch：在 Actions 页面手动运行，可选择是否随后触发 Release 打包
+# 手动同步上游 lyswhut/lx-music-mobile 到本仓库 master
+# 通过 workflow_dispatch 在 Actions 页面运行，可选择是否随后触发 Release 打包
 #
 # 推送说明（重要）：
 #   GitHub Actions 默认 `GITHUB_TOKEN` 推送出去的 commit「不会再次触发其它 workflow」，
-#   所以本 workflow 在末尾会调用一次 release.yml 的 workflow_dispatch。
-#   若你为本仓库配置了 secrets.SYNC_TOKEN（拥有 contents:write 的 PAT），将优先使用，
-#   此时由 PAT 推送的 commit 会按正常用户事件触发 release.yml。
+#   所以本 workflow 在末尾按 run_release 输入显式调用一次 release.yml 的 workflow_dispatch。
+#   若配置了 secrets.SYNC_TOKEN（拥有 contents:write 的 PAT），推送优先使用它。
 
 on:
   workflow_dispatch:
@@ -78,7 +75,7 @@ jobs:
         run: git push origin master
 
       - name: Trigger Release workflow
-        if: env.CHANGED == 'true' && (github.event_name == 'schedule' || github.event.inputs.run_release == 'true')
+        if: env.CHANGED == 'true' && github.event.inputs.run_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |

@@ -809,6 +809,28 @@ private let lxTrackPlayerLifecycleNotification = Notification.Name("LXTrackPlaye
     ],
   },
   {
+    filePath: 'node_modules/react-native-track-player/ios/RNTrackPlayer/RNTrackPlayer.swift',
+    changes: [
+      {
+        from: `        let capabilitiesStr = options["capabilities"] as? [String] ?? []
+        let capabilities = capabilitiesStr.compactMap { Capability(rawValue: $0) }
+
+        player.remoteCommands = capabilities.map { capability in
+            capability.mapToPlayerCommand(forwardJumpInterval: options["forwardJumpInterval"] as? NSNumber,
+                                          backwardJumpInterval: options["backwardJumpInterval"] as? NSNumber,
+                                          likeOptions: options["likeOptions"] as? [String: Any],
+                                          dislikeOptions: options["dislikeOptions"] as? [String: Any],
+                                          bookmarkOptions: options["bookmarkOptions"] as? [String: Any])
+        }
+`,
+        to: `        // AppDelegate owns MPRemoteCommandCenter so every playback engine uses one command path.
+        _ = options["capabilities"] as? [String] ?? []
+        player.remoteCommands = []
+`,
+      },
+    ],
+  },
+  {
     filePath: 'node_modules/react-native-track-player/react-native-track-player.podspec',
     changes: [
       {
@@ -1056,6 +1078,19 @@ const validatePatchedDependencies = () => {
     }
     for (const identifier of ['refreshEqualizerAudioMix', 'applySoundEffectConfig', 'equalizerEnabled', 'equalizerGains', 'equalizerTapProcessor', 'equalizedPlayerItem']) {
       if (swift.includes(identifier)) errors.push(`RNTrackPlayer.swift still contains ${identifier}`)
+    }
+    const requiredSwiftPatterns = [
+      ['sound effect reload handler', /@objc private func handleSoundEffectConfigChanged\(_ notification: Notification\) \{\s+let nextConfig = LXSoundEffectConfiguration\.fromUserInfo\(notification\.userInfo\)[\s\S]*?refreshSoundEffectAudioMix\(\)/],
+      ['sound effect notification observer', /selector: #selector\(handleSoundEffectConfigChanged\),\s+name: lxSoundEffectConfigNotification/],
+      ['state change audio mix refresh', /func handleAudioPlayerStateChange\(state: AVPlayerWrapperState\) \{\s+refreshSoundEffectAudioMixOnMainThread\(\)\s+sendEvent/],
+      ['queue change audio mix refresh', /func handleAudioPlayerQueueIndexChange\(previousIndex: Int\?, nextIndex: Int\?\) \{\s+refreshSoundEffectAudioMixOnMainThread\(\)\s+var dictionary/],
+      ['single remote command owner', /player\.remoteCommands = \[\]/],
+    ]
+    for (const [description, pattern] of requiredSwiftPatterns) {
+      if (!pattern.test(swift)) errors.push(`RNTrackPlayer.swift is missing ${description}`)
+    }
+    if (swift.includes('player.remoteCommands = capabilities.map')) {
+      errors.push('RNTrackPlayer.swift still registers duplicate remote commands')
     }
   }
 

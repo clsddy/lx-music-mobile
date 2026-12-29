@@ -20,8 +20,6 @@ export const hideModal = (componentId: string) => {
 }
 
 export const checkUpdate = async() => {
-  // iOS 没有可安装的更新包，不检查（否则会拿 Android 渠道的版本信息弹更新框）
-  if (!isInternalUpdateSupported) return
   versionActions.setVersionInfo({ status: 'checking', errorMessage: '' })
   let versionInfo: InitState['versionInfo'] = { ...versionState.versionInfo }
   try {

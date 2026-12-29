@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Check out git repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Env
         uses: ./.github/actions/setup
@@ -178,6 +180,8 @@ jobs:
     steps:
       - name: Check out git repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Download Artifacts
         uses: actions/download-artifact@v4

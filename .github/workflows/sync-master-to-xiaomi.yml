@@ -1,15 +1,12 @@
 name: Sync master -> xiaomi
 
-# 把 master 的最新提交自动 merge 到 xiaomi 分支，让 xiaomi 跟随主线（含上游同步进来的）更新
-# 触发方式：
-#   1) push 到 master（包括 sync-upstream 自动同步上游产生的合并提交）
-#   2) workflow_dispatch：手动触发
+# 把 master 的最新提交 merge 到 xiaomi 分支，让 xiaomi 跟随主线更新
+# 通过 workflow_dispatch 在 Actions 页面手动触发
 #
-# 关于自动触发 release-xiaomi 的说明：
+# 关于触发 release-xiaomi 的说明：
 #   GitHub Actions 默认 GITHUB_TOKEN 推送的提交"不会再次触发其它 workflow"，
 #   所以本 workflow 在末尾会显式调用一次 release-xiaomi.yml 的 workflow_dispatch。
-#   若配置了 secrets.SYNC_TOKEN（拥有 contents:write 的 PAT），将优先使用该 PAT，
-#   此时 PAT 推送的提交会按正常用户事件触发 release-xiaomi.yml。
+#   若配置了 secrets.SYNC_TOKEN（拥有 contents:write 的 PAT），推送优先使用该 PAT。
 
 on:
   workflow_dispatch:
@@ -65,7 +62,7 @@ jobs:
         run: git push origin xiaomi
 
       - name: Trigger Release (Xiaomi) workflow
-        if: env.CHANGED == 'true' && (github.event_name == 'push' || github.event.inputs.run_release == 'true')
+        if: env.CHANGED == 'true' && github.event.inputs.run_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |

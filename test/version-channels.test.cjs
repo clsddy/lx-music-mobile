@@ -335,3 +335,25 @@ test('standard release keeps its explicit identity and existing signing configur
   assert.match(workflow, /target_commitish: \$\{\{ github\.sha \}\}/)
   assert.match(workflow, /fail_on_unmatched_files: true/)
 })
+
+test('package metadata and manual release workflow guards stay consistent', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'))
+  const lock = JSON.parse(fs.readFileSync(path.join(__dirname, '../package-lock.json'), 'utf8'))
+  assert.equal(lock.version, pkg.version)
+  assert.equal(lock.packages[''].version, pkg.version)
+
+  const iosWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ios-ipa.yml'), 'utf8')
+  assert.match(iosWorkflow, /tags:\s*\n\s*- 'ios-v\*'/)
+  assert.match(iosWorkflow, /startsWith\(github\.ref, 'refs\/tags\/ios-v'\)/)
+  assert.match(iosWorkflow, /tag_name: \$\{\{ github\.ref_name \}\}/)
+
+  const xiaomiWorkflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release-xiaomi.yml'), 'utf8')
+  assert.doesNotMatch(xiaomiWorkflow, /if: github\.ref == 'refs\/heads\/xiaomi'/)
+  assert.match(xiaomiWorkflow, /must be dispatched from the xiaomi branch/)
+  assert.doesNotMatch(xiaomiWorkflow, /LHX Music/)
+
+  for (const name of ['sync-upstream.yml', 'sync-master-to-xiaomi.yml']) {
+    const workflow = fs.readFileSync(path.join(__dirname, `../.github/workflows/${name}`), 'utf8')
+    assert.doesNotMatch(workflow, /github\.event_name == '(push|schedule)'/)
+  }
+})

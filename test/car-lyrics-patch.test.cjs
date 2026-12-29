@@ -45,3 +45,13 @@ test('native patches are installed automatically for both package channels', () 
   assert.match(workflow, /npm ci/)
   assert.match(workflow, /npm run test:car-lyrics/)
 })
+
+test('iOS dependency patches keep sound-effect refreshes and one remote command owner', () => {
+  const swift = fs.readFileSync(path.join(root, 'node_modules/react-native-track-player/ios/RNTrackPlayer/RNTrackPlayer.swift'), 'utf8')
+  assert.match(swift, /@objc private func handleSoundEffectConfigChanged\(_ notification: Notification\) \{\s+let nextConfig = LXSoundEffectConfiguration\.fromUserInfo\(notification\.userInfo\)/)
+  assert.match(swift, /selector: #selector\(handleSoundEffectConfigChanged\),\s+name: lxSoundEffectConfigNotification/)
+  assert.match(swift, /func handleAudioPlayerStateChange\(state: AVPlayerWrapperState\) \{\s+refreshSoundEffectAudioMixOnMainThread\(\)\s+sendEvent/)
+  assert.match(swift, /func handleAudioPlayerQueueIndexChange\(previousIndex: Int\?, nextIndex: Int\?\) \{\s+refreshSoundEffectAudioMixOnMainThread\(\)\s+var dictionary/)
+  assert.match(swift, /player\.remoteCommands = \[\]/)
+  assert.doesNotMatch(swift, /player\.remoteCommands = capabilities\.map/)
+})
