@@ -71,8 +71,17 @@ export class CanonicalTransferCoordinator {
   handoffRemote(key: string, token: number): CanonicalTransferLease | null {
     const current = this.active.get(key)
     if (!current || current.kind !== 'remote' || current.token !== token) return null
-    current.holders++
-    return this.createLease(key, 'remote', token)
+    const nextToken = ++this.nextToken
+    current.token = nextToken
+    return this.createLease(key, 'remote', nextToken)
+  }
+
+  rollbackRemote(key: string, token: number): CanonicalTransferLease | null {
+    const current = this.active.get(key)
+    if (!current || current.kind !== 'remote' || current.token !== token) return null
+    const nextToken = ++this.nextToken
+    current.token = nextToken
+    return this.createLease(key, 'remote', nextToken)
   }
 
   async acquireManual(key: string): Promise<CanonicalTransferLease> {

@@ -147,7 +147,7 @@ export class OnlineCache {
       changed = true
     }
     if (changed) await this.persist()
-    await this.enforceLimit()
+    await this.enforceLimitInternal()
   }
 
   private async persist() {
@@ -229,6 +229,13 @@ export class OnlineCache {
   }
 
   async enforceLimit() {
+    await this.initialize()
+    await this.enqueueReservation(async() => {
+      await this.enforceLimitInternal()
+    })
+  }
+
+  private async enforceLimitInternal() {
     const limit = this.getLimitBytes()
     if (limit <= 0) {
       if (this.entries.size || this.reservations.size) {

@@ -181,8 +181,13 @@ const getMusicPlayUrl = async(
 export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh?: boolean) => {
   // addLoadTimeout()
   if (!diffCurrentMusicInfo(musicInfo)) return
+  const restoredLease = pendingMediaLease?.rollback?.() ?? null
   pendingMediaLease?.release()
   pendingMediaLease = null
+  if (restoredLease) {
+    activeMediaLease?.release()
+    activeMediaLease = restoredLease
+  }
   const requestId = ++mediaRequestId
   if (cancelDelayRetry) cancelDelayRetry()
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
@@ -214,7 +219,12 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
         }
         if (pendingMediaLease === candidateLease) pendingMediaLease = null
         if (!loaded) {
+          const restored = candidateLease?.rollback?.() ?? null
           candidateLease?.release()
+          if (restored) {
+            activeMediaLease = restored
+            if (previousLease && previousLease !== restored) previousLease.release()
+          }
           return
         }
         activeMediaLease = candidateLease
@@ -222,7 +232,12 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
       })
       .catch((err) => {
         if (pendingMediaLease === candidateLease) pendingMediaLease = null
+        const restored = candidateLease?.rollback?.() ?? null
         candidateLease?.release()
+        if (restored) {
+          activeMediaLease = restored
+          if (previousLease && previousLease !== restored) previousLease.release()
+        }
         if (requestId === mediaRequestId) {
           console.log(err)
           setStatusText(err?.message as string)

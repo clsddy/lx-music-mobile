@@ -84,6 +84,7 @@ export interface MediaLease {
   filePath: string
   remoteKey?: string
   remoteToken?: number
+  rollback?: () => MediaLease | null
   release: () => void
 }
 
