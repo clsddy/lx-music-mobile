@@ -12,6 +12,7 @@
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <math.h>
 #include <alloca.h>
+#include <sys/stat.h>
 #include <atomic>
 #include <algorithm>
 #include <memory>
@@ -4728,7 +4729,11 @@ static NSString *LXClassifyScannedFile(NSURL *url) {
     [url getResourceValue:&downloadStatus forKey:NSURLUbiquitousItemDownloadingStatusKey error:nil];
     return [downloadStatus isEqualToString:NSURLUbiquitousItemDownloadingStatusCurrent] ? @"local" : @"placeholder";
   }
-  if ([path containsString:@"/File Provider Storage/"]) return @"unknown";
+  if ([path containsString:@"/File Provider Storage/"]) {
+    struct stat fileStat;
+    if (stat(path.fileSystemRepresentation, &fileStat) != 0) return @"unknown";
+    return (fileStat.st_flags & SF_DATALESS) != 0 ? @"placeholder" : @"local";
+  }
   return @"local";
 }
 

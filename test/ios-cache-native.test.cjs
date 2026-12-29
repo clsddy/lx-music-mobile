@@ -47,6 +47,12 @@ test('iOS document pickers leave dismissal to UIKit and do not reject slow prese
   }
 })
 
+test('File Provider storage uses dataless flags to separate local files from placeholders without materializing', () => {
+  assert.match(source, /SF_DATALESS/)
+  assert.match(source, /stat\(path\.fileSystemRepresentation, &fileStat\)/)
+  assert.match(source, /\(fileStat\.st_flags & SF_DATALESS\) != 0 \? @"placeholder" : @"local"/)
+})
+
 test('native FLAC cache publication enforces single-response completeness gates', () => {
   assert.match(source, /httpResponse\.statusCode == 200/)
   assert.match(source, /contentRange\.length == 0/)
