@@ -29,6 +29,7 @@ const dislikeListPrefix = storageDataPrefix.dislikeList
 const userApiPrefix = storageDataPrefix.userApi
 const openStoragePathPrefix = storageDataPrefix.openStoragePath
 const selectedManagedFolderPrefix = storageDataPrefix.selectedManagedFolder
+const downloadRootPromptedKey = storageDataPrefix.downloadRootPrompted
 
 // const defaultListKey = listPrefix + 'default'
 // const loveListKey = listPrefix + 'love'
@@ -64,6 +65,14 @@ const saveViewPrevStateThrottle = throttle((state) => {
 export const getFontSize = async() => (await getData<number>(fontSizeKey) ?? 1)
 export const saveFontSize = async(size: number) => {
   await saveData(fontSizeKey, size)
+}
+
+export const getDownloadRootPrompted = async() => {
+  return (await getData<boolean>(downloadRootPromptedKey)) === true
+}
+
+export const saveDownloadRootPrompted = async() => {
+  await saveData(downloadRootPromptedKey, true)
 }
 
 export const getUserTheme = async() => (await getData<LX.Theme[]>(themeKey) ?? [])

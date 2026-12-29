@@ -467,12 +467,21 @@ declare global {
       'download.fileName': string
       'download.writeMetadata': boolean
       'download.savePath': string
+      /**
+       * 发布到外部目录后是否在应用沙盒保留一份副本
+       */
+      'download.keepSandboxCopy': boolean
       'download.quality': LX.Quality
       'download.isEmbedPic': boolean
       'download.isEmbedLyric': boolean
       'download.isEmbedLyricTranslation': boolean
       'download.isEmbedLyricRoma': boolean
       'download.isEmbedLyricAwlrc': boolean
+
+      /**
+       * 在线音频完整文件缓存上限，单位 MiB；0 表示停用
+       */
+      'onlineCache.limitMiB': number
 
       /**
        * 是否启用同步

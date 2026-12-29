@@ -82,6 +82,7 @@ export const storageDataPrefix = {
   userApi: '@user_api__',
   soundEffectEQPresetList: '@sound_effect_eq_preset_list',
   soundEffectConvolutionPresetList: '@sound_effect_convolution_preset_list',
+  downloadRootPrompted: '@download_root_prompted',
 } as const
 
 // v0.x.x 版本的 data keys

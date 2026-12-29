@@ -2,33 +2,35 @@
 // import { getDownloadFilePath } from '@renderer/utils/music'
 
 import {
-  getMusicUrl as getOnlineMusicUrl,
   getMusicUrlInfo as getOnlineMusicUrlInfo,
   getPicUrl as getOnlinePicUrl,
   getLyricInfo as getOnlineLyricInfo,
 } from './online'
 import { buildLyricInfo, getCachedLyricInfo } from './utils'
 
-export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
-  musicInfo: LX.Download.ListItem
-  isRefresh: boolean
-  onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
-  allowToggleSource?: boolean
-}): Promise<string> => {
-  // if (!isRefresh) {
-  //   const path = await getDownloadFilePath(musicInfo, appSetting['download.savePath'])
-  //   if (path) return path
-  // }
-
-  return getOnlineMusicUrl({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource, allowToggleSource })
-}
-
 export const getMusicUrlInfo = async({ musicInfo, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
   musicInfo: LX.Download.ListItem
   isRefresh: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
-}) => getOnlineMusicUrlInfo({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource, allowToggleSource })
+}): Promise<{ url: string, quality: LX.Quality | null }> => {
+  // if (!isRefresh) {
+  //   const path = await getDownloadFilePath(musicInfo, appSetting['download.savePath'])
+  //   if (path) return path
+  // }
+
+  return getOnlineMusicUrlInfo({
+    musicInfo: musicInfo.metadata.musicInfo,
+    quality: musicInfo.metadata.quality,
+    isRefresh,
+    onToggleSource,
+    allowToggleSource,
+  })
+}
+
+export const getMusicUrl = async(args: Parameters<typeof getMusicUrlInfo>[0]) => {
+  return getMusicUrlInfo(args).then(({ url }) => url)
+}
 
 export const getPicUrl = async({ musicInfo, isRefresh, listId, onToggleSource = () => {} }: {
   musicInfo: LX.Download.ListItem

@@ -22,6 +22,7 @@ import {
 } from '@/core/player/tempPlayList'
 import { getMusicUrlInfo, getPicPath, getLyricInfo } from '@/core/music'
 import { getPlayQuality } from '@/core/music/utils'
+import type { MediaLease } from '@/core/mediaLibrary/types'
 import { requestMsg } from '@/utils/message'
 import { getRandom } from '@/utils/common'
 import { filterList } from './utils'
@@ -69,11 +70,17 @@ const createGettingUrlId = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
 interface PlayUrlInfo {
   url: string
   quality: LX.Quality | null
+  lease?: MediaLease
 }
 const currentStreamInfo = {
   musicId: null as string | null,
   url: '',
   quality: null as LX.Quality | null,
+}
+let activeMediaLease: MediaLease | null = null
+const releaseActiveMediaLease = () => {
+  activeMediaLease?.release()
+  activeMediaLease = null
 }
 /**
  * 检查音乐信息是否已更改
@@ -132,10 +139,13 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
         setStatusText(global.i18n.t('toggle_source_try'))
       },
     })
-  }).then(url => {
-    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) return null
-
-    return url
+  }).then(result => {
+    if (!result) return null
+    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) {
+      result.lease?.release()
+      return null
+    }
+    return result
   }).catch(async err => {
     // console.log('err', err.message)
     if (global.lx.isPlayedStop ||
@@ -153,6 +163,7 @@ const getMusicPlayUrl = async(musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
 export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem, isRefresh?: boolean) => {
   // addLoadTimeout()
   if (!diffCurrentMusicInfo(musicInfo)) return
+  releaseActiveMediaLease()
   if (cancelDelayRetry) cancelDelayRetry()
   global.lx.gettingUrlId = createGettingUrlId(musicInfo)
   const currentTimePromise = isRefresh
@@ -161,6 +172,12 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   void getMusicPlayUrl(musicInfo, isRefresh).then(async(result) => {
     if (!result) return
     const currentTime = await currentTimePromise
+    if (global.lx.isPlayedStop || diffCurrentMusicInfo(musicInfo)) {
+      result.lease?.release()
+      return
+    }
+    releaseActiveMediaLease()
+    activeMediaLease = result.lease ?? null
     currentStreamInfo.musicId = musicInfo.id
     currentStreamInfo.url = result.url
     currentStreamInfo.quality = result.quality
@@ -168,6 +185,7 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
     setMusicInfo({ quality: getCurrentMusicQuality(musicInfo) })
     setResource(musicInfo, result.url, currentTime, result.quality)
   }).catch((err: any) => {
+    releaseActiveMediaLease()
     setStatusText(err.message as string)
     global.app_event.error()
     addDelayNextTimeout()
@@ -281,6 +299,7 @@ const handlePlay = async() => {
   if (!musicInfo) return
 
   await setStop()
+  releaseActiveMediaLease()
   global.app_event.pause()
 
   clearDelayNextTimeout()
@@ -644,6 +663,7 @@ export const pause = async() => {
  */
 export const stop = async() => {
   await setStop()
+  releaseActiveMediaLease()
   setTimeout(() => {
     global.app_event.stop()
   })

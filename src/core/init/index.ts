@@ -14,6 +14,8 @@ import settingState from '@/store/setting/state'
 import { checkUpdate } from '@/core/version'
 import { bootLog } from '@/utils/bootLog'
 import { cheatTip } from '@/utils/tools'
+import { initializeMediaRepository } from '@/core/mediaLibrary'
+import { maybePromptForExternalDownloadFolder } from '@/core/mediaLibrary/onboarding'
 
 let isFirstPush = true
 const handlePushedHomeScreen = async() => {
@@ -23,6 +25,7 @@ const handlePushedHomeScreen = async() => {
       isFirstPush = false
       void checkUpdate()
       void initDeeplink()
+      void maybePromptForExternalDownloadFolder()
     }
   } else {
     if (isFirstPush) isFirstPush = false
@@ -39,6 +42,11 @@ export default async() => {
   const setting = await initSetting()
   bootLog('Setting inited.')
   // console.log(setting)
+
+  await initializeMediaRepository().catch((error) => {
+    console.warn('Media repository initialization failed', error)
+  })
+  bootLog('Media repository inited.')
 
   await initTheme(setting)
   bootLog('Theme inited.')

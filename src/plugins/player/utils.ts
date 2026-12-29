@@ -37,6 +37,7 @@ const NativeTrackPlayerModule = NativeModules.TrackPlayerModule as {
   }) => Promise<void>
   getPosition?: () => Promise<number>
   getDuration?: () => Promise<number>
+  isCached?: (url: string) => Promise<boolean>
   getCacheSize?: () => Promise<number>
   clearCache?: () => Promise<void>
 }
@@ -259,7 +260,14 @@ export const updateNowPlayingTitles = async(titles: NowPlayingTitles) => {
 
 export const resetPlay = async() => Promise.all([setPause(), setCurrentTime(0)])
 
-export const isCached = async(url: string) => TrackPlayer.isCached(url)
+export const isCached = async(url: string) => {
+  if (Platform.OS == 'ios') {
+    return typeof NativeTrackPlayerModule?.isCached == 'function'
+      ? NativeTrackPlayerModule.isCached(url)
+      : false
+  }
+  return TrackPlayer.isCached(url)
+}
 export const getCacheSize = async() => {
   if (Platform.OS == 'ios') {
     if (typeof NativeTrackPlayerModule?.getCacheSize != 'function') return 0

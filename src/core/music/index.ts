@@ -17,6 +17,58 @@ import {
   getPicUrl as getLocalPicUrl,
   getLyricInfo as getLocalLyricInfo,
 } from './local'
+import { getPlayQuality } from './utils'
+import settingState from '@/store/setting/state'
+import { getMediaRepository } from '@/core/mediaLibrary/runtime'
+import type { MediaLease } from '@/core/mediaLibrary/types'
+
+export interface CoreMusicUrlInfo {
+  url: string
+  quality: LX.Quality | null
+  lease?: MediaLease
+}
+
+const resolveRepositoryOnline = async({
+  musicInfo,
+  quality,
+}: {
+  musicInfo: LX.Music.MusicInfoOnline
+  quality?: LX.Quality
+}): Promise<CoreMusicUrlInfo | null> => {
+  const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
+  const repository = await getMediaRepository()
+  const resolved = await repository.resolveOnline(musicInfo, targetQuality)
+  if (!resolved) return null
+  return {
+    url: resolved.filePath,
+    quality: resolved.quality,
+    lease: resolved,
+  }
+}
+
+const resolveRepositoryForMusic = async(
+  musicInfo: LX.Music.MusicInfo | LX.Download.ListItem,
+  isRefresh: boolean,
+): Promise<CoreMusicUrlInfo | null> => {
+  if (isRefresh) return null
+  if ('progress' in musicInfo) {
+    return resolveRepositoryOnline({
+      musicInfo: musicInfo.metadata.musicInfo,
+      quality: musicInfo.metadata.quality,
+    })
+  }
+  if (musicInfo.source === 'local') {
+    const repository = await getMediaRepository()
+    const resolved = await repository.resolveLocalPath(musicInfo.meta.filePath)
+    if (!resolved) return null
+    return {
+      url: resolved.filePath,
+      quality: null,
+      lease: resolved,
+    }
+  }
+  return resolveRepositoryOnline({ musicInfo })
+}
 
 
 export const getMusicUrl = async({
@@ -32,7 +84,10 @@ export const getMusicUrl = async({
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
 }): Promise<string> => {
-  return getMusicUrlInfo({ musicInfo, quality, isRefresh, onToggleSource, allowToggleSource }).then(({ url }) => url)
+  return getMusicUrlInfo({ musicInfo, quality, isRefresh, onToggleSource, allowToggleSource }).then(({ url, lease }) => {
+    lease?.release()
+    return url
+  })
 }
 
 export const getMusicUrlInfo = async({
@@ -47,7 +102,9 @@ export const getMusicUrlInfo = async({
   quality?: LX.Quality
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   allowToggleSource?: boolean
-}): Promise<{ url: string, quality: LX.Quality | null }> => {
+}): Promise<CoreMusicUrlInfo> => {
+  const repositoryResult = await resolveRepositoryForMusic(musicInfo, isRefresh)
+  if (repositoryResult) return repositoryResult
   if ('progress' in musicInfo) {
     return getDownloadMusicUrlInfo({ musicInfo, isRefresh, onToggleSource, allowToggleSource })
   } else if (musicInfo.source == 'local') {

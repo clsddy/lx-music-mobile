@@ -63,13 +63,9 @@ export const getMusicUrlInfo = async({ musicInfo, quality, isRefresh, allowToggl
   })
 }
 
-export const getMusicUrl = async(args: {
-  musicInfo: LX.Music.MusicInfoOnline
-  quality?: LX.Quality
-  isRefresh: boolean
-  allowToggleSource?: boolean
-  onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
-}) => getMusicUrlInfo(args).then(({ url }) => url)
+export const getMusicUrl = async(args: Parameters<typeof getMusicUrlInfo>[0]) => {
+  return getMusicUrlInfo(args).then(({ url }) => url)
+}
 
 export const getPicUrl = async({ musicInfo, listId, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
   musicInfo: LX.Music.MusicInfoOnline
