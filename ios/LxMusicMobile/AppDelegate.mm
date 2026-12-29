@@ -5104,7 +5104,17 @@ RCT_REMAP_METHOD(writeTextIfAbsent, writeTextIfAbsent:(NSString *)relativePath v
       NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
       [coordinator coordinateWritingItemAtURL:targetURL options:0 error:&coordinationError byAccessor:^(NSURL *newURL) {
         if ([[NSFileManager defaultManager] fileExistsAtPath:newURL.path]) {
-          status = @"exists";
+          if (![LXClassifyScannedFile(newURL) isEqualToString:@"local"]) {
+            status = @"conflict";
+            return;
+          }
+          NSError *readError = nil;
+          NSData *current = [NSData dataWithContentsOfURL:newURL options:0 error:&readError];
+          if (current == nil) {
+            writeError = readError;
+            return;
+          }
+          status = [current isEqualToData:data] ? @"unchanged" : @"conflict";
           return;
         }
         if ([data writeToURL:newURL options:NSDataWritingWithoutOverwriting error:&writeError]) {
