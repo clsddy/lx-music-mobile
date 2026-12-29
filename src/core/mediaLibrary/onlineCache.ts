@@ -327,6 +327,25 @@ export class OnlineCache {
     }
 
     await this.fs.mkdirp(finalPath.substring(0, finalPath.lastIndexOf('/')))
+    const knownSize = expectedSize != null && Number.isSafeInteger(expectedSize) && expectedSize > 0
+      ? expectedSize
+      : null
+    while (true) {
+      const currentLimit = this.getLimitBytes()
+      if (currentLimit <= 0) return null
+      if (knownSize != null) {
+        if (knownSize > currentLimit) return null
+        maxBytes = knownSize
+      } else {
+        let allowed = Math.min(maxBytes, currentLimit - this.usedBytes() - this.reservedBytes())
+        if (availableBytes !== null) allowed = Math.min(allowed, availableBytes - MIN_FREE_SPACE_BYTES)
+        maxBytes = Math.max(0, allowed)
+        if (maxBytes <= 0) return null
+      }
+      const reservedBytes = knownSize ?? maxBytes
+      if (this.usedBytes() + this.reservedBytes() + reservedBytes <= currentLimit) break
+      if (!await this.evictToFit(reservedBytes, key)) return null
+    }
     const reservation: CacheReservation = {
       identity,
       key,
@@ -335,7 +354,7 @@ export class OnlineCache {
       finalPath,
       partPath,
       maxBytes,
-      reservedBytes: expectedSize && expectedSize > 0 ? expectedSize : maxBytes,
+      reservedBytes: knownSize ?? maxBytes,
     }
     this.reservations.set(key, reservation)
     return {
