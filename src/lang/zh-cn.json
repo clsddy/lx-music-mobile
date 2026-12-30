@@ -59,6 +59,7 @@
   "download_write_metadata": "正在写入歌曲信息...",
   "download_select_quality": "选择下载音质",
   "download_confirm": "下载",
+  "download_currently_playing": "当前正在播放，暂时不能删除",
   "download_retry": "重试",
   "download_cancelled": "下载已取消",
   "download_default_quality": "默认下载音质",
