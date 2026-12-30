@@ -21,6 +21,7 @@ import { getPlayQuality } from './utils'
 import settingState from '@/store/setting/state'
 import { getMediaRepository } from '@/core/mediaLibrary/runtime'
 import type { MediaLease } from '@/core/mediaLibrary/types'
+import { takePendingManualLease } from '@/core/player/manualLeaseHandoff'
 
 export interface CoreMusicUrlInfo {
   url: string
@@ -59,6 +60,14 @@ const resolveRepositoryForMusic = async(
     const repository = await getMediaRepository()
     const manualEntryId = musicInfo.meta.manualEntryId
     if (manualEntryId) {
+      const pendingLease = takePendingManualLease(musicInfo)
+      if (pendingLease) {
+        return {
+          url: pendingLease.filePath,
+          quality: pendingLease.quality,
+          lease: pendingLease,
+        }
+      }
       const resolved = await repository.resolveManualEntry(manualEntryId)
       if (!resolved) throw new Error('Manual media is unavailable')
       return {
