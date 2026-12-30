@@ -1,7 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react'
-import { TouchableOpacity } from 'react-native'
+import { View } from 'react-native'
 
 import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
+import Button from '@/components/common/Button'
 import { BorderWidths } from '@/theme'
 import { useTheme } from '@/store/theme/hook'
 import { useActiveListId, useListFetching } from '@/store/list/hook'
@@ -13,17 +15,20 @@ import Text from '@/components/common/Text'
 import { LIST_IDS } from '@/config/constant'
 import Loading from '@/components/common/Loading'
 import { useSettingValue } from '@/store/setting/hook'
+import { useI18n } from '@/lang'
 
 export interface ActiveListProps {
   onShowSearchBar: () => void
   onScrollToTop: () => void
+  onEnterSelectMode: () => void
 }
 export interface ActiveListType {
   setVisibleBar: (visible: boolean) => void
 }
 
-export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, onScrollToTop }, ref) => {
+export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, onScrollToTop, onEnterSelectMode }, ref) => {
   const theme = useTheme()
+  const t = useI18n()
   const currentListId = useActiveListId()
   const fetching = useListFetching(currentListId)
   const langId = useSettingValue('common.langId')
@@ -59,14 +64,40 @@ export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, o
   }, [])
 
   return (
-    <TouchableOpacity onPress={showList} onLongPress={onScrollToTop} style={{ ...styles.currentList, opacity: visibleBar ? 1 : 0, borderBottomColor: theme['c-border-background'] }}>
-      <Icon style={styles.currentListIcon} color={theme['c-button-font']} name="chevron-right" size={12} />
-      { fetching ? <Loading color={theme['c-button-font']} style={styles.loading} /> : null }
-      <Text style={styles.currentListText} numberOfLines={1} color={theme['c-button-font']}>{currentListName}</Text>
-      <TouchableOpacity style={styles.currentListBtns} onPress={onShowSearchBar}>
-        <Icon color={theme['c-button-font']} name="search-2" />
-      </TouchableOpacity>
-    </TouchableOpacity>
+    <View style={{ ...styles.currentList, opacity: visibleBar ? 1 : 0, borderBottomColor: theme['c-border-background'] }}>
+      <Button
+        style={styles.currentListMain}
+        accessibilityRole="button"
+        accessibilityLabel={currentListName}
+        onPress={showList}
+      >
+        <Icon style={styles.currentListIcon} color={theme['c-button-font']} name="chevron-right" size={12} />
+        { fetching ? <Loading color={theme['c-button-font']} style={styles.loading} /> : null }
+        <Text style={styles.currentListText} numberOfLines={1} color={theme['c-button-font']}>{currentListName}</Text>
+      </Button>
+      <IconButton
+        name="checkbox-blank-outline"
+        label={t('list_select_mode')}
+        color={theme['c-button-font']}
+        testID="music-list-select-mode"
+        onPress={onEnterSelectMode}
+      />
+      <IconButton
+        name="back-2"
+        label={t('list_scroll_top')}
+        color={theme['c-button-font']}
+        style={styles.scrollTopBtn}
+        testID="music-list-scroll-top"
+        onPress={onScrollToTop}
+      />
+      <IconButton
+        name="search-2"
+        label={t('nav_search')}
+        color={theme['c-button-font']}
+        testID="music-list-search"
+        onPress={onShowSearchBar}
+      />
+    </View>
   )
 })
 
@@ -74,34 +105,28 @@ export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, o
 const styles = createStyle({
   currentList: {
     flexDirection: 'row',
-    paddingRight: 2,
-    height: 36,
+    height: 44,
     alignItems: 'center',
     borderBottomWidth: BorderWidths.normal,
-    // backgroundColor: 'rgba(0,0,0,0.2)',
+  },
+  currentListMain: {
+    flex: 1,
+    height: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   currentListIcon: {
     paddingLeft: 15,
     paddingRight: 10,
-    // paddingTop: 10,
-    // paddingBottom: 0,
   },
   currentListText: {
     flex: 1,
-    // minWidth: 70,
-    // paddingLeft: 10,
     paddingRight: 10,
-    // paddingTop: 10,
-    // paddingBottom: 10,
   },
   loading: {
     marginRight: 5,
   },
-  currentListBtns: {
-    width: 46,
-    justifyContent: 'center',
-    alignItems: 'center',
-    height: '100%',
-    // backgroundColor: 'rgba(0,0,0,0.2)',
+  scrollTopBtn: {
+    transform: [{ rotate: '90deg' }],
   },
 })

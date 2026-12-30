@@ -1,45 +1,31 @@
-import { useCallback, useRef } from 'react'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
-import Button, { type BtnType } from '@/components/common/Button'
+import Button from '@/components/common/Button'
+import MoreButton from '@/components/common/MoreButton'
+import { useI18n } from '@/lang'
 import { createStyle } from '@/utils/tools'
 import { type BoardItem } from '@/store/leaderboard/state'
 import { Icon } from '@/components/common/Icon'
 
-// index={index}
-// longPressIndex={longPressIndex}
-// activeId={activeId}
-// showMenu={showMenu}
-// onBoundChange={handleBoundChange}
 export interface ListItemProps {
   item: BoardItem
   index: number
-  longPressIndex: number
+  menuOpenIndex: number
   activeId: string
   onShowMenu: (id: string, name: string, index: number, position: { x: number, y: number, w: number, h: number }) => void
   onBoundChange: (item: BoardItem) => void
 }
 
-export default ({ item, activeId, index, longPressIndex, onBoundChange, onShowMenu }: ListItemProps) => {
+export default ({ item, activeId, index, menuOpenIndex, onBoundChange, onShowMenu }: ListItemProps) => {
   const theme = useTheme()
-  const buttonRef = useRef<BtnType>(null)
-
-  const setPosition = useCallback(() => {
-    if (buttonRef.current?.measure) {
-      buttonRef.current.measure((fx, fy, width, height, px, py) => {
-        // console.log(fx, fy, width, height, px, py)
-        onShowMenu(item.id, item.name, index, { x: Math.ceil(px), y: Math.ceil(py), w: Math.ceil(width), h: Math.ceil(height) })
-      })
-    }
-  }, [index, item, onShowMenu])
-
+  const t = useI18n()
   const active = activeId == item.id
 
   return (
     <Button
-      ref={buttonRef}
-      style={{ ...styles.button, backgroundColor: index == longPressIndex ? theme['c-button-background-active'] : undefined }}
-      key={item.id} onLongPress={setPosition}
+      style={{ ...styles.row, backgroundColor: index == menuOpenIndex ? theme['c-button-background-active'] : undefined }}
+      accessibilityRole="button"
+      accessibilityLabel={item.name}
       onPress={() => { onBoundChange(item) }}
     >
       {
@@ -48,29 +34,31 @@ export default ({ item, activeId, index, longPressIndex, onBoundChange, onShowMe
           : null
       }
       <Text style={styles.listName} size={14} textBreakStrategy="simple" color={active ? theme['c-primary-font-active'] : theme['c-font']} numberOfLines={1}>{item.name}</Text>
+      <MoreButton
+        label={t('more_actions')}
+        testID={`board-more-${item.id}`}
+        onShowMenu={position => { onShowMenu(item.id, item.name, index, position) }}
+      />
     </Button>
   )
 }
 
 const styles = createStyle({
-  button: {
+  row: {
     paddingLeft: 5,
-    paddingRight: 10,
-    paddingTop: 10,
-    paddingBottom: 10,
+    paddingRight: 2,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
   },
   listActiveIcon: {
-    // width: 18,
     marginLeft: 3,
-    // paddingRight: 5,
     textAlign: 'center',
   },
   listName: {
-    height: '100%',
-    justifyContent: 'center',
+    flex: 1,
     paddingLeft: 6,
-    // backgroundColor: 'rgba(0,0,0,0.1)',
+    paddingTop: 10,
+    paddingBottom: 10,
   },
 })

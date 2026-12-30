@@ -31,19 +31,23 @@ export const handlePlayLater = (listId: SelectInfo['listId'], musicInfo: SelectI
   }
 }
 
-export const handleRemove = (listId: SelectInfo['listId'], musicInfo: SelectInfo['musicInfo'], selectedList: SelectInfo['selectedList'], onCancelSelect: () => void) => {
+export const handleRemove = async(listId: SelectInfo['listId'], musicInfo: SelectInfo['musicInfo'], selectedList: SelectInfo['selectedList'], onCancelSelect: () => void) => {
   if (selectedList.length) {
-    void confirmDialog({
+    const isRemove = await confirmDialog({
       message: global.i18n.t('list_remove_music_multi_tip', { num: selectedList.length }),
       confirmButtonText: global.i18n.t('list_remove_tip_button'),
-    }).then(isRemove => {
-      if (!isRemove) return
-      void removeListMusics(listId, selectedList.map(s => s.id))
-      onCancelSelect()
     })
-  } else {
-    void removeListMusics(listId, [musicInfo.id])
+    if (!isRemove) return
+    await removeListMusics(listId, selectedList.map(s => s.id))
+    onCancelSelect()
+    return
   }
+  const isRemove = await confirmDialog({
+    message: global.i18n.t('list_remove_tip', { name: musicInfo.name }),
+    confirmButtonText: global.i18n.t('list_remove_tip_button'),
+  })
+  if (!isRemove) return
+  await removeListMusics(listId, [musicInfo.id])
 }
 
 export const handleUpdateMusicPosition = (position: number, listId: SelectInfo['listId'], musicInfo: SelectInfo['musicInfo'], selectedList: SelectInfo['selectedList'], onCancelSelect: () => void) => {

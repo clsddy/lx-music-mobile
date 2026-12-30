@@ -1,13 +1,13 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { TouchableOpacity, View } from 'react-native'
+import { View } from 'react-native'
 import { type InitState } from '@/store/hotSearch/state'
 import Button from '@/components/common/Button'
+import IconButton from '@/components/common/IconButton'
 import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { clearHistoryList, getSearchHistory, removeHistoryWord } from '@/core/search/search'
-import { Icon } from '@/components/common/Icon'
 
 
 export type List = NonNullable<InitState['sourceList'][keyof InitState['sourceList']]>
@@ -18,14 +18,25 @@ const ListItem = ({ keyword, onSearch, onRemove }: {
   onRemove: (keyword: string) => void
 }) => {
   const theme = useTheme()
+  const t = useI18n()
   return (
-    <Button
-      style={{ ...styles.button, backgroundColor: theme['c-button-background'] }}
-      onPress={() => { onSearch(keyword) }}
-      onLongPress={() => { onRemove(keyword) }}
-    >
-      <Text color={theme['c-button-font']} size={13}>{keyword}</Text>
-    </Button>
+    <View style={{ ...styles.chip, backgroundColor: theme['c-button-background'] }}>
+      <Button
+        style={styles.chipSearch}
+        accessibilityRole="button"
+        accessibilityLabel={keyword}
+        onPress={() => { onSearch(keyword) }}
+      >
+        <Text color={theme['c-button-font']} size={13}>{keyword}</Text>
+      </Button>
+      <IconButton
+        name="close"
+        size={10}
+        color={theme['c-button-font']}
+        label={`${t('search_history_remove')}：${keyword}`}
+        onPress={() => { onRemove(keyword) }}
+      />
+    </View>
   )
 }
 
@@ -41,7 +52,6 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
   const [list, setList] = useState<List>([])
   const isUnmountedRef = useRef(false)
   const t = useI18n()
-  const theme = useTheme()
 
   useEffect(() => {
     isUnmountedRef.current = false
@@ -80,9 +90,13 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
           <View>
             <View style={styles.titleContent}>
               <Text size={16}>{t('search_history_search')}</Text>
-              <TouchableOpacity onPress={handleClear} style={styles.titleBtn}>
-                <Icon name="eraser" color={theme['c-300']} size={14} />
-              </TouchableOpacity>
+              <IconButton
+                name="eraser"
+                size={14}
+                label={t('search_history_clear')}
+                testID="search-history-clear"
+                onPress={handleClear}
+              />
             </View>
             <View style={styles.list}>
               {
@@ -98,33 +112,25 @@ export default forwardRef<HistorySearchType, HistorySearchProps>((props, ref) =>
 
 const styles = createStyle({
   titleContent: {
-    paddingTop: 15,
     flexDirection: 'row',
     alignItems: 'center',
   },
-  title: {
-    // paddingLeft: 15,
-    // paddingBottom: 5,
-  },
-  titleBtn: {
-    marginLeft: 10,
-    padding: 5,
-  },
   list: {
-    // paddingLeft: 15,
-    // paddingRight: 15,
     flexDirection: 'row',
     flexWrap: 'wrap',
-    // paddingBottom: 15,
   },
-  button: {
-    textAlign: 'center',
-    paddingLeft: 10,
-    paddingRight: 10,
-    paddingTop: 5,
-    paddingBottom: 5,
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderRadius: 4,
     marginRight: 10,
     marginTop: 8,
+  },
+  chipSearch: {
+    paddingLeft: 10,
+    paddingRight: 2,
+    paddingTop: 5,
+    paddingBottom: 5,
+    justifyContent: 'center',
   },
 })

@@ -11,6 +11,7 @@ import searchMusicState, { type Source } from '@/store/search/music/state'
 
 export interface MusicListType {
   loadList: (text: string, source: Source) => void
+  enterMultiSelect: () => void
 }
 
 export default forwardRef<MusicListType, {}>((props, ref) => {
@@ -18,6 +19,9 @@ export default forwardRef<MusicListType, {}>((props, ref) => {
   const searchInfoRef = useRef<{ text: string, source: Source }>({ text: '', source: 'kw' })
   const isUnmountedRef = useRef(false)
   useImperativeHandle(ref, () => ({
+    enterMultiSelect() {
+      listRef.current?.enterMultiSelect()
+    },
     async loadList(text, source) {
       // const listDetailInfo = searchMusicState.listDetailInfo
       listRef.current?.setList([], false, source == 'all')

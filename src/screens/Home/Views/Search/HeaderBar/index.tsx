@@ -9,6 +9,8 @@ import SourceSelector, {
   type SourceSelectorProps as _SourceSelectorProps,
 } from '@/components/SourceSelector'
 import SearchInput, { type SearchInputType, type SearchInputProps } from './SearchInput'
+import IconButton from '@/components/common/IconButton'
+import { useI18n } from '@/lang'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { type Source as MusicSource } from '@/store/search/music/state'
@@ -24,6 +26,7 @@ export interface HeaderBarProps {
   onSearch: SearchInputProps['onSubmit']
   onHideTipList: SearchInputProps['onBlur']
   onShowTipList: SearchInputProps['onTouchStart']
+  onSelectMode?: () => void
 }
 
 export interface HeaderBarType {
@@ -33,10 +36,11 @@ export interface HeaderBarType {
 }
 
 
-export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSourceChange, onTipSearch, onSearch, onHideTipList, onShowTipList }, ref) => {
+export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSourceChange, onTipSearch, onSearch, onHideTipList, onShowTipList, onSelectMode }, ref) => {
   const sourceSelectorRef = useRef<SourceSelectorType>(null)
   const searchInputRef = useRef<SearchInputType>(null)
   const theme = useTheme()
+  const t = useI18n()
 
   useImperativeHandle(ref, () => ({
     setSourceList(list, source) {
@@ -63,6 +67,14 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSourceChange, onTi
         onBlur={onHideTipList}
         onTouchStart={onShowTipList}
       />
+      {onSelectMode
+        ? <IconButton
+            name="checkbox-blank-outline"
+            label={t('list_select_mode')}
+            testID="search-select-mode"
+            onPress={onSelectMode}
+          />
+        : null}
     </View>
   )
 })

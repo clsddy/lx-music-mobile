@@ -17,7 +17,7 @@ export interface ListType {
 
 export default forwardRef<ListType, ListProps>(({ onBoundChange, onShowMenu }, ref) => {
   const [activeId, setActiveId] = useState('')
-  const [longPressIndex, setLongPressIndex] = useState(-1)
+  const [menuOpenIndex, setMenuOpenIndex] = useState(-1)
   const [list, setList] = useState<BoardItem[]>([])
 
   useImperativeHandle(ref, () => ({
@@ -26,7 +26,7 @@ export default forwardRef<ListType, ListProps>(({ onBoundChange, onShowMenu }, r
       setActiveId(activeId)
     },
     hideMenu() {
-      setLongPressIndex(-1)
+      setMenuOpenIndex(-1)
     },
   }), [])
 
@@ -36,7 +36,7 @@ export default forwardRef<ListType, ListProps>(({ onBoundChange, onShowMenu }, r
   }
 
   const handleShowMenu: ListItemProps['onShowMenu'] = (listId, name, index, position: Position) => {
-    setLongPressIndex(index)
+    setMenuOpenIndex(index)
     onShowMenu({ listId, name, index }, position)
   }
 
@@ -50,7 +50,7 @@ export default forwardRef<ListType, ListProps>(({ onBoundChange, onShowMenu }, r
                 key={item.id}
                 item={item}
                 index={index}
-                longPressIndex={longPressIndex}
+                menuOpenIndex={menuOpenIndex}
                 activeId={activeId}
                 onShowMenu={handleShowMenu}
                 onBoundChange={handleBoundChange}

@@ -12,6 +12,7 @@ export interface MusicListProps {
 
 export interface MusicListType {
   loadList: (source: LX.OnlineSource, listId: string) => void
+  enterMultiSelect: () => void
 }
 
 export default forwardRef<MusicListType, MusicListProps>(({ componentId }, ref) => {
@@ -21,6 +22,9 @@ export default forwardRef<MusicListType, MusicListProps>(({ componentId }, ref) 
   const info = useListInfo()
 
   useImperativeHandle(ref, () => ({
+    enterMultiSelect() {
+      listRef.current?.enterMultiSelect()
+    },
     async loadList(source, id) {
       clearListDetail()
       const listDetailInfo = songlistState.listDetailInfo
@@ -110,7 +114,8 @@ export default forwardRef<MusicListType, MusicListProps>(({ componentId }, ref) 
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const header = useMemo(() => <Header ref={headerRef} componentId={componentId} />, [])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const header = useMemo(() => <Header ref={headerRef} componentId={componentId} onSelectMode={() => { listRef.current?.enterMultiSelect() }} />, [])
 
   return <OnlineList
     ref={listRef}

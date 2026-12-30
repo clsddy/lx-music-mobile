@@ -12,6 +12,7 @@ import { handlePlay } from './listAction'
 
 export interface MusicListType {
   loadList: (source: LX.OnlineSource, listId: string) => void
+  enterMultiSelect: () => void
 }
 
 export default forwardRef<MusicListType, {}>((props, ref) => {
@@ -47,6 +48,9 @@ export default forwardRef<MusicListType, {}>((props, ref) => {
   }, [applyListResult])
 
   useImperativeHandle(ref, () => ({
+    enterMultiSelect() {
+      listRef.current?.enterMultiSelect()
+    },
     async loadList(source, id) {
       const requestId = ++loadRequestIdRef.current
       currentListIdRef.current = id

@@ -48,7 +48,7 @@ test('download list actions are explicit and localized instead of hidden long pr
   assert.match(source, /download_remove_file/)
   assert.match(source, /download_remove_record_message/)
   assert.match(source, /download_remove_file_message/)
-  assert.match(source, /download_more_actions/)
+  assert.match(source, /more_actions/)
   assert.match(source, /showRowError/)
   assert.match(source, /confirmDialog\(/)
 })
@@ -61,7 +61,7 @@ test('download action copy exists in all three languages', () => {
     'download_remove_record_message',
     'download_remove_file_title',
     'download_remove_file_message',
-    'download_more_actions',
+    'more_actions',
   ]
   for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
     const messages = JSON.parse(read(`src/lang/${locale}.json`))
@@ -85,4 +85,34 @@ test('all language files keep the same key set', () => {
       assert.deepEqual(extra, [], `${locales[j]} has keys not in ${locales[i]}`)
     }
   }
+})
+
+test('list rows expose visible more menus instead of long-press-only actions', () => {
+  for (const file of [
+    'src/components/OnlineList/ListItem.tsx',
+    'src/screens/Home/Views/Mylist/MusicList/ListItem.tsx',
+    'src/screens/Home/Views/Leaderboard/BoardsList/ListItem.tsx',
+  ]) {
+    const source = read(file)
+    assert.match(source, /MoreButton/, `${file} should render MoreButton`)
+    assert.match(source, /more_actions/, `${file} should label the more button`)
+  }
+  assert.doesNotMatch(read('src/screens/Home/Views/Leaderboard/BoardsList/ListItem.tsx'), /onLongPress/)
+  assert.doesNotMatch(read('src/screens/Home/Views/Search/BlankView/HistorySearch.tsx'), /onLongPress/)
+  assert.doesNotMatch(read('src/screens/Home/Views/Mylist/MusicList/ActiveList.tsx'), /onLongPress/)
+})
+
+test('single list removal asks for confirmation', () => {
+  const source = read('src/screens/Home/Views/Mylist/MusicList/listAction.ts')
+  assert.match(source, /list_remove_tip/)
+  assert.match(source, /confirmDialog\(/)
+  assert.match(read('src/screens/Home/Views/Mylist/MusicList/ListMenu.tsx'), /list_remove_music/)
+})
+
+test('multi-select has an explicit visible entry in each list surface', () => {
+  assert.match(read('src/screens/Home/Views/Mylist/MusicList/ActiveList.tsx'), /list_select_mode/)
+  assert.match(read('src/screens/Home/Views/Search/HeaderBar/index.tsx'), /list_select_mode/)
+  assert.match(read('src/screens/Home/Views/Leaderboard/Vertical/HeaderBar/index.tsx'), /list_select_mode/)
+  assert.match(read('src/screens/Home/Views/Leaderboard/Horizontal/index.tsx'), /list_select_mode/)
+  assert.match(read('src/screens/SonglistDetail/ActionBar.tsx'), /list_select_mode/)
 })

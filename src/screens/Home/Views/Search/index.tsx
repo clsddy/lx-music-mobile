@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react'
+import { useRef, useEffect, useState, useCallback } from 'react'
 import { type LayoutChangeEvent, View } from 'react-native'
 
 // import music from '@/utils/musicSdk'
@@ -28,6 +28,8 @@ export default () => {
   const listRef = useRef<ListType>(null)
   const layoutHeightRef = useRef<number>(0)
   const searchInfo = useRef<SearchInfo>({ temp_source: 'kw', source: 'kw', searchType: 'music' })
+  const [searchType, setSearchType] = useState<SearchType>('music')
+  const [hasSearchText, setHasSearchText] = useState(Boolean(searchState.searchText))
   const timeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
@@ -36,6 +38,8 @@ export default () => {
       searchInfo.current.temp_source = info.temp_source
       searchInfo.current.source = info.source
       searchInfo.current.searchType = info.type
+      setSearchType(info.type)
+      setHasSearchText(Boolean(searchState.searchText))
       switch (info.type) {
         case 'music':
           headerBarRef.current?.setSourceList(searchMusicState.sources, info.source)
@@ -50,6 +54,8 @@ export default () => {
 
     const handleTypeChange = (type: SearchType) => {
       searchInfo.current.searchType = type
+      setSearchType(type)
+      setHasSearchText(Boolean(searchState.searchText))
       void saveSearchSetting({ type })
       listRef.current?.loadList(searchState.searchText, searchInfo.current.source, type)
     }
@@ -88,8 +94,12 @@ export default () => {
     headerBarRef.current?.setText(text)
     headerBarRef.current?.blur()
     void addHistoryWord(text)
+    setHasSearchText(Boolean(text))
     listRef.current?.loadList(text, searchInfo.current.source, searchInfo.current.searchType)
   }
+  const handleEnterSelectMode = useCallback(() => {
+    listRef.current?.enterMultiSelect()
+  }, [])
   const handleShowTipList: HeaderBarProps['onShowTipList'] = () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     timeoutRef.current = setTimeout(() => {
@@ -106,6 +116,7 @@ export default () => {
         onSearch={handleSearch}
         onHideTipList={handleHideTipList}
         onShowTipList={handleShowTipList}
+        onSelectMode={searchType == 'music' && hasSearchText ? handleEnterSelectMode : undefined}
       />
       <View style={styles.content} onLayout={handleLayout}>
         <TipList ref={searchTipListRef} onSearch={handleSearch} />
