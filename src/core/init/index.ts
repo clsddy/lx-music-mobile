@@ -74,14 +74,14 @@ export default async() => {
   setApiSource(setting['common.apiSource'])
   bootLog('Api inited.')
 
-  await initializeMediaRepository().catch((error) => {
+  const mediaRepositoryInit = initializeMediaRepository().catch((error) => {
     console.warn('Media repository initialization failed', error)
   })
-  bootLog('Media repository inited.')
 
   registerPlaybackService()
   bootLog('Playback Service Registered.')
-  await initPlayer(setting)
+  await Promise.all([mediaRepositoryInit, initPlayer(setting)])
+  bootLog('Media repository inited.')
   bootLog('Player inited.')
   await dataInit(setting)
   bootLog('Data inited.')
