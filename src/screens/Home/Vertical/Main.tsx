@@ -48,11 +48,27 @@ const Main = () => {
     if (isDiscoverNavId(id)) lastDiscoverNavId.current = id
     const primaryId = getHomePrimaryId(id)
     setActivePrimaryId(primaryId)
-    const index = primaryIndexMap[primaryId]
-    if (activeIndexRef.current == index) return
-    activeIndexRef.current = index
-    pagerViewRef.current?.setPageWithoutAnimation(index)
   }, [])
+
+  useEffect(() => {
+    const targetIndex = primaryIndexMap[activePrimaryId]
+    if (activeIndexRef.current == targetIndex) return
+    let cancelled = false
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    const attempt = (remaining: number) => {
+      if (cancelled || activeIndexRef.current == targetIndex) return
+      pagerViewRef.current?.setPageWithoutAnimation(targetIndex)
+      if (remaining > 0) {
+        retryTimer = setTimeout(() => { attempt(remaining - 1) }, 200)
+      }
+    }
+    const raf = requestAnimationFrame(() => { attempt(2) })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf)
+      if (retryTimer) clearTimeout(retryTimer)
+    }
+  }, [activePrimaryId])
 
   useEffect(() => {
     const handleConfigUpdate = (keys: Array<keyof LX.AppSetting>, setting: Partial<LX.AppSetting>) => {
