@@ -212,7 +212,10 @@ export default () => {
         const manual = await getManualLibrary()
         await manual.removeEntry(item.manualEntryId)
       } catch (err) {
-        toast(err?.message || t('download_failed'), 'long')
+        const message = err?.message == 'The item is currently playing'
+          ? t('download_currently_playing')
+          : err?.message || t('download_failed')
+        toast(message, 'long')
         return
       }
     }

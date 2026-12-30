@@ -975,6 +975,26 @@ test('optional sandbox copy is doubled storage and removal cleans both owners', 
   assert.equal(await env.memoryFs.exists(`/sandbox/download/lxmusic/${entry.relativePath}`), false)
 })
 
+test('manual entry removal is blocked while a playback lease is active', async() => {
+  const env = createEnvironment({ external: { configured: true, available: true } })
+  const { staging, id } = await stageAudio(env)
+  const entry = await env.manual.publishStaging(staging, id, metadata)
+  const lease = await env.manual.acquireEntryLease(entry.id)
+  assert.ok(lease)
+
+  await assert.rejects(
+    () => env.manual.removeEntry(entry.id),
+    /The item is currently playing/,
+  )
+  assert.ok(env.manual.getEntryById(entry.id))
+  assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${entry.relativePath}`), true)
+
+  lease.release()
+  await env.manual.removeEntry(entry.id)
+  assert.equal(env.manual.getEntryById(entry.id), null)
+  assert.equal(await env.memoryFs.exists(`/external-root/lxmusic/${entry.relativePath}`), false)
+})
+
 test('a fallback publish recovers when the external target already exists', async() => {
   const env = createEnvironment({ external: { configured: false, available: false } })
   const { staging, id } = await stageAudio(env)
