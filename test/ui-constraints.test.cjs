@@ -282,3 +282,13 @@ test('lists share loading, empty and retry states', () => {
     assert.doesNotMatch(source, /<TouchableOpacity/)
   }
 })
+
+test('Icon is imported as a named export everywhere', () => {
+  const files = fs.readdirSync(path.join(root, 'src/screens/Home/Views/Download'))
+  for (const file of files) {
+    if (!/\.(js|tsx?)$/.test(file)) continue
+    const source = read(`src/screens/Home/Views/Download/${file}`)
+    assert.doesNotMatch(source, /import Icon from '@\/components\/common\/Icon'/)
+  }
+  assert.match(read('src/screens/Home/Views/Download/index.js'), /import \{ Icon \} from '@\/components\/common\/Icon'/)
+})
