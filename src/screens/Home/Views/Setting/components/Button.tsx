@@ -11,7 +11,12 @@ export default memo(({ disabled, onPress, children }: ButtonProps) => {
   const theme = useTheme()
 
   return (
-    <Button style={{ ...styles.button, backgroundColor: theme['c-button-background'] }} onPress={onPress} disabled={disabled}>
+    <Button
+      style={{ ...styles.button, backgroundColor: theme['c-button-background'] }}
+      accessibilityRole="button"
+      onPress={onPress}
+      disabled={disabled}
+    >
       <Text size={14} color={theme['c-button-font']}>{children}</Text>
     </Button>
   )
@@ -19,11 +24,13 @@ export default memo(({ disabled, onPress, children }: ButtonProps) => {
 
 const styles = createStyle({
   button: {
-    paddingLeft: 10,
-    paddingRight: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingLeft: 12,
+    paddingRight: 12,
     paddingTop: 5,
     paddingBottom: 5,
-    borderRadius: 4,
+    borderRadius: 8,
     marginRight: 10,
   },
 })
