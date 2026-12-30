@@ -2,7 +2,7 @@ import { memo, useMemo, useEffect, useRef, useState, useCallback } from 'react'
 import { View, TouchableOpacity } from 'react-native'
 import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
 import Header from './components/Header'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import CommentHot from './CommentHot'
 import CommentNew from './CommentNew'
 import { createStyle, toast } from '@/utils/tools'
@@ -15,10 +15,11 @@ import PageContent from '@/components/PageContent'
 import playerState from '@/store/player/state'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import { BorderWidths } from '@/theme'
+import { Touch } from '@/theme/tokens'
 
 type ActiveId = 'hot' | 'new'
 
-const BAR_HEIGHT = scaleSizeH(34)
+const BAR_HEIGHT = Math.max(scaleSizeH(34), Touch.minTarget)
 
 const HeaderItem = ({ id, label, isActive, onPress }: {
   id: ActiveId
@@ -135,9 +136,14 @@ export default memo(({ componentId }: {
             {tabs.map(({ id, label }) => <HeaderItem id={id} label={label} key={id} isActive={activeId == id} onPress={toggleTab} />)}
           </View>
           <View>
-            <TouchableOpacity onPress={refreshComment} style={{ ...styles.btn, width: BAR_HEIGHT }}>
-              <Icon name="available_updates" size={20} color={theme['c-600']} />
-            </TouchableOpacity>
+            <IconButton
+              name="available_updates"
+              label={t('comment_refresh_action')}
+              size={20}
+              color={theme['c-600']}
+              style={{ width: BAR_HEIGHT }}
+              onPress={refreshComment}
+            />
           </View>
         </View>
         <PagerView
@@ -200,12 +206,6 @@ const styles = createStyle({
     // flex: 1,
     paddingLeft: 10,
     paddingRight: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    height: '100%',
-  },
-  btn: {
-    // flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     height: '100%',

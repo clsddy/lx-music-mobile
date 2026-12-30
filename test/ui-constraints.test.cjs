@@ -42,6 +42,58 @@ const loadTsWithMocks = (relativePath, mocks) => {
   return module.exports
 }
 
+
+const collectAnonymousIconControls = (filename, text) => {
+  const controlTags = new Set(['Button', 'Pressable', 'TouchableOpacity', 'TouchableHighlight'])
+  const violations = []
+  if (!/<(?:Button|Pressable|TouchableOpacity|TouchableHighlight)\b/.test(text)) return violations
+  const sf = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const tagName = node => ts.isJsxElement(node) ? node.openingElement.tagName.getText(sf) : node.tagName.getText(sf)
+  const isIconLike = node => {
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) return tagName(node) === 'Icon'
+    if (ts.isParenthesizedExpression(node)) return isIconLike(node.expression)
+    if (ts.isJsxExpression(node)) return !!node.expression && isIconLike(node.expression)
+    if (ts.isConditionalExpression(node)) return isIconLike(node.whenTrue) && isIconLike(node.whenFalse)
+    return false
+  }
+  const hasLabel = attrs => attrs.properties.some(prop => ts.isJsxAttribute(prop) && prop.name.getText(sf) === 'accessibilityLabel')
+  const visit = node => {
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = tagName(node)
+      if (controlTags.has(tag)) {
+        const attrs = ts.isJsxElement(node) ? node.openingElement.attributes : node.attributes
+        const children = ts.isJsxElement(node)
+          ? node.children.filter(child => !(ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces))
+          : []
+        const iconOnly = children.length > 0 && children.every(isIconLike)
+        if (iconOnly && !hasLabel(attrs)) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
+          violations.push(`${path.relative(root, filename)}:${line + 1} <${tag}>`)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return violations
+}
+
+const findAnonymousIconControls = () => {
+  const roots = ['src/screens', 'src/components']
+  const violations = []
+  const walk = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (/\.(tsx|jsx|ts|js)$/.test(entry.name)) {
+        violations.push(...collectAnonymousIconControls(full, fs.readFileSync(full, 'utf8')))
+      }
+    }
+  }
+  for (const dir of roots) walk(path.join(root, dir))
+  return violations
+}
+
 test('design tokens expose unscaled spacing, typography, radius and touch values', () => {
   const tokens = loadTs('src/theme/tokens.ts')
   assert.equal(tokens.Touch.minTarget, 44)
@@ -407,23 +459,19 @@ test('Icon is imported as a named export everywhere', () => {
 })
 
 test('main-path icon actions are labelled 44dp controls', () => {
-  const iconFiles = [
-    'src/screens/Home/Views/Mylist/MyList/List.tsx',
-    'src/screens/Home/Views/Mylist/MyList/DuplicateMusic.tsx',
-    'src/screens/Home/Views/Mylist/MusicList/MusicToggleModal.tsx',
-    'src/components/common/Popup.tsx',
-    'src/screens/PlayDetail/components/PlayLine.tsx',
-    'src/components/common/ChoosePath/components/Header.tsx',
-    'src/components/common/ChoosePath/components/OpenStorageModal.tsx',
-  ]
-  for (const file of iconFiles) {
-    const source = read(file)
-    assert.doesNotMatch(
-      source,
-      /<(?:Button|TouchableOpacity)\b[^>]*>\s*<Icon\b/,
-      `${file} still renders an unlabeled icon-only Button/TouchableOpacity`,
-    )
-  }
+  assert.deepEqual(
+    findAnonymousIconControls(),
+    [],
+    'icon-only Button/Pressable/TouchableOpacity/TouchableHighlight controls must be replaced with labelled IconButton',
+  )
+  const arrowHandlerSample = `const X = () => (
+  <TouchableOpacity onPress={() => doSomething()}>
+    <Icon name="close" />
+  </TouchableOpacity>
+)`
+  assert.equal(collectAnonymousIconControls('synthetic-arrow.tsx', arrowHandlerSample).length, 1)
+  assert.equal(collectAnonymousIconControls('synthetic-labelled.tsx', arrowHandlerSample.replace('<TouchableOpacity', '<TouchableOpacity accessibilityLabel="Close"')).length, 0)
+  assert.equal(collectAnonymousIconControls('synthetic-text.tsx', arrowHandlerSample.replace('<Icon name="close" />', '<Text>Close</Text>')).length, 0)
   const list = read('src/screens/Home/Views/Mylist/MyList/List.tsx')
   assert.match(list, /MoreButton/)
   assert.match(list, /label=\{t\('list_more_actions', \{ name: item\.name \}\)\}/)
@@ -471,18 +519,49 @@ test('main-path icon actions are labelled 44dp controls', () => {
     assert.doesNotMatch(soundEffect, /<TouchableOpacity[^>]*onPress=\{onShowTip\}/)
   }
 
+
+  const userApiList = read('src/screens/Home/Views/Setting/settings/Basic/UserApiEditModal/List.tsx')
+  assert.match(userApiList, /IconButton/)
+  assert.match(userApiList, /label=\{t\('remove_named', \{ name: item\.name \}\)\}/)
+  assert.doesNotMatch(userApiList, /<TouchableOpacity/)
+
+  const syncHistory = read('src/screens/Home/Views/Setting/settings/Sync/History.tsx')
+  assert.match(syncHistory, /IconButton/)
+  assert.match(syncHistory, /name="remove"/)
+  assert.match(syncHistory, /label=\{t\('sync_history_remove_named', \{ name: item \}\)\}/)
+
+  const commentHeader = read('src/screens/Comment/components/Header.tsx')
+  assert.match(commentHeader, /IconButton/)
+  assert.match(commentHeader, /label=\{t\('back'\)\}/)
+  assert.match(commentHeader, /Touch\.minTarget/)
+  assert.doesNotMatch(commentHeader, /\n\s*<TouchableOpacity/)
+
+  const commentIndex = read('src/screens/Comment/index.tsx')
+  assert.match(commentIndex, /IconButton/)
+  assert.match(commentIndex, /label=\{t\('comment_refresh_action'\)\}/)
+  assert.match(commentIndex, /Touch\.minTarget/)
+
+  const dialog = read('src/components/common/Dialog.tsx')
+  assert.match(dialog, /IconButton/)
+  assert.match(dialog, /name="close"/)
+  assert.match(dialog, /label=\{t\('close'\)\}/)
+  assert.match(dialog, /Touch\.minTarget/)
+  assert.doesNotMatch(dialog, /<TouchableHighlight/)
+
   const placeholders = {
     list_more_actions: '{name}',
     play_named: '{name}',
     remove_named: '{name}',
     music_source_detail_named: '{name}',
     open_storage_remove_managed_folder: '{path}',
+    sync_history_remove_named: '{name}',
   }
   const plainKeys = [
     'play_lyric_line',
     'choose_path_open_storage',
     'refresh_action',
     'setting_play_sound_effect_pitch_help',
+    'comment_refresh_action',
   ]
   for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
     const lang = JSON.parse(read(`src/lang/${locale}.json`))

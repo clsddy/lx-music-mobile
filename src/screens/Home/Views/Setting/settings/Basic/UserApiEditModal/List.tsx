@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import Text from '@/components/common/Text'
-import { View, TouchableOpacity, ScrollView } from 'react-native'
+import { View, ScrollView } from 'react-native'
 import { confirmDialog, createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
@@ -9,7 +9,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { removeUserApi, setUserApiAllowShowUpdateAlert } from '@/core/userApi'
 import { BorderRadius } from '@/theme'
 import CheckBox from '@/components/common/CheckBox'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import settingState from '@/store/setting/state'
 import apiSourceInfo from '@/utils/musicSdk/api-source-info'
 import { setApiSource } from '@/core/apiSource'
@@ -56,9 +56,12 @@ const ListItem = ({ item, activeId, onRemove, onChangeAllowShowUpdateAlert }: {
         <CheckBox check={item.allowShowUpdateAlert} label={t('user_api_allow_show_update_alert')} onChange={changeAllowShowUpdateAlert} size={0.86} />
       </View>
       <View style={styles.listItemRight}>
-        <TouchableOpacity style={styles.btn} onPress={handleRemove}>
-          <Icon name="close" color={theme['c-button-font']} />
-        </TouchableOpacity>
+        <IconButton
+          name="close"
+          label={t('remove_named', { name: item.name })}
+          color={theme['c-button-font']}
+          onPress={handleRemove}
+        />
       </View>
     </View>
   )
@@ -151,10 +154,6 @@ const styles = createStyle({
   // btns: {
   //   padding: 5,
   // },
-  btn: {
-    padding: 10,
-    // backgroundColor: 'rgba(0, 0, 0, 0.2)',
-  },
   tipText: {
     textAlign: 'center',
     marginTop: 25,
