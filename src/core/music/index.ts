@@ -57,7 +57,7 @@ const resolveRepositoryForMusic = async(
   }
   if (musicInfo.source === 'local') {
     const repository = await getMediaRepository()
-    const manualEntryId = (musicInfo.meta as typeof musicInfo.meta & { manualEntryId?: string }).manualEntryId
+    const manualEntryId = musicInfo.meta.manualEntryId
     if (manualEntryId) {
       const resolved = await repository.resolveManualEntry(manualEntryId)
       if (!resolved) throw new Error('Manual media is unavailable')
