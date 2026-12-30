@@ -97,16 +97,14 @@ export const isMusicDownloading = (musicInfo: LX.Music.MusicInfoOnline, quality?
 export const removeDownloadTask = async(taskId: string, removeFile = false) => {
   const task = downloadTaskStates.get(taskId)
   if (!task) return
+  if (removeFile && task.manualEntryId && task.status === 'completed') {
+    await (await getManualLibrary()).removeEntry(task.manualEntryId)
+  } else if (removeFile && task.status === 'completed' && task.filePath) {
+    await removeMusicDownloadTarget(task.filePath)
+  }
   downloadTaskStates.delete(taskId)
   if (task.jobId !== null && task.status !== 'completed') {
     stopDownload(task.jobId)
-  }
-  if (removeFile && task.filePath) {
-    if (task.manualEntryId) {
-      await (await getManualLibrary()).removeEntry(task.manualEntryId).catch(() => {})
-    } else if (task.status === 'completed') {
-      await removeMusicDownloadTarget(task.filePath).catch(() => {})
-    }
   }
   notifyDownloadListUpdate()
 }

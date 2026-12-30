@@ -170,6 +170,7 @@ function downloaderSetup(options = {}) {
   const transferRegistrations = []
   const onlineWriteWaits = []
   const entries = new Map()
+  const activeManualEntries = new Set(options.activeManualEntries ?? [])
   const reservedNames = new Set()
   let stagingCounter = 0
   const settings = {
@@ -231,6 +232,7 @@ function downloaderSetup(options = {}) {
       reservedNames.delete(staging.audioFileName)
     },
     async removeEntry(id) {
+      if (activeManualEntries.has(id)) throw new Error('The item is currently playing')
       const entry = entries.get(id)
       if (!entry) return
       files.delete(entry.path)
@@ -335,6 +337,7 @@ function downloaderSetup(options = {}) {
     cacheRemoved,
     transferRegistrations,
     onlineWriteWaits,
+    activeManualEntries,
     jobs,
   }
 }
@@ -460,6 +463,27 @@ test('a published download never reports success without a playable entry lease'
   await assert.rejects(setup.downloadMusicToLocal(song(), selection()), /external_unavailable/)
   assert.equal(setup.files.has('/downloads/Song - Artist.mp3'), true)
   assert.equal(setup.getDownloadTasks()[0].status, 'error')
+})
+
+test('removing a completed task keeps its record when an active playback lease blocks deletion', async() => {
+  const entryId = 'manual:kw:1:320k'
+  const setup = downloaderSetup({ activeManualEntries: [entryId] })
+  await setup.downloadMusicToLocal(song(), selection())
+  const task = setup.getDownloadTasks()[0]
+  assert.equal(task.status, 'completed')
+  assert.equal(task.manualEntryId, entryId)
+
+  await assert.rejects(
+    () => setup.removeDownloadTask(task.id, true),
+    /The item is currently playing/,
+  )
+  assert.equal(setup.getDownloadTasks().length, 1)
+  assert.equal(setup.files.has(task.filePath), true)
+
+  setup.activeManualEntries.delete(entryId)
+  await setup.removeDownloadTask(task.id, true)
+  assert.equal(setup.getDownloadTasks().length, 0)
+  assert.equal(setup.files.has(task.filePath), false)
 })
 
 test('removing an active download stops even job zero and cleans partial audio', async() => {

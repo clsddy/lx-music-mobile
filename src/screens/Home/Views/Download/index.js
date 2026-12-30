@@ -205,19 +205,19 @@ export default () => {
       title: '删除下载文件',
       message: `确定删除 ${item.name} 吗？`,
     })) return
-    if (item.taskId) {
-      await removeDownloadTask(item.taskId, true)
-    } else if (item.manualEntryId) {
-      try {
+    try {
+      if (item.taskId) {
+        await removeDownloadTask(item.taskId, true)
+      } else if (item.manualEntryId) {
         const manual = await getManualLibrary()
         await manual.removeEntry(item.manualEntryId)
-      } catch (err) {
-        const message = err?.message == 'The item is currently playing'
-          ? t('download_currently_playing')
-          : err?.message || t('download_failed')
-        toast(message, 'long')
-        return
       }
+    } catch (err) {
+      const message = err?.message == 'The item is currently playing'
+        ? t('download_currently_playing')
+        : err?.message || t('download_failed')
+      toast(message, 'long')
+      return
     }
     await refresh(false)
   }
