@@ -47,7 +47,7 @@ export default ({ isHome }: { isHome: boolean }) => {
       onPress={handlePress}
       activeOpacity={0.7}
       accessibilityRole="button"
-      accessibilityLabel={musicInfo.id ? `${t('play_detail_open')}：${title}` : t('play_detail_open')}
+      accessibilityLabel={musicInfo.id ? t('play_detail_open_label', { name: title }) : t('play_detail_open')}
     >
       <Text color={theme['c-font-label']} numberOfLines={1}>{title}</Text>
     </TouchableOpacity>

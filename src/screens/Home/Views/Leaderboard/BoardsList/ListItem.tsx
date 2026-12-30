@@ -1,3 +1,4 @@
+import { View } from 'react-native'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import Button from '@/components/common/Button'
@@ -22,34 +23,44 @@ export default ({ item, activeId, index, menuOpenIndex, onBoundChange, onShowMen
   const active = activeId == item.id
 
   return (
-    <Button
+    <View
       style={{ ...styles.row, backgroundColor: index == menuOpenIndex ? theme['c-button-background-active'] : undefined }}
-      accessibilityRole="button"
-      accessibilityLabel={item.name}
-      onPress={() => { onBoundChange(item) }}
     >
-      {
-        active
-          ? <Icon style={styles.listActiveIcon} name="chevron-right" size={12} color={theme['c-primary-font']} />
-          : null
-      }
-      <Text style={styles.listName} size={14} textBreakStrategy="simple" color={active ? theme['c-primary-font-active'] : theme['c-font']} numberOfLines={1}>{item.name}</Text>
+      <Button
+        style={styles.main}
+        accessibilityRole="button"
+        accessibilityLabel={item.name}
+        onPress={() => { onBoundChange(item) }}
+      >
+        {
+          active
+            ? <Icon style={styles.listActiveIcon} name="chevron-right" size={12} color={theme['c-primary-font']} />
+            : null
+        }
+        <Text style={styles.listName} size={14} textBreakStrategy="simple" color={active ? theme['c-primary-font-active'] : theme['c-font']} numberOfLines={1}>{item.name}</Text>
+      </Button>
       <MoreButton
         label={t('more_actions')}
         testID={`board-more-${item.id}`}
         onShowMenu={position => { onShowMenu(item.id, item.name, index, position) }}
       />
-    </Button>
+    </View>
   )
 }
 
 const styles = createStyle({
   row: {
-    paddingLeft: 5,
     paddingRight: 2,
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  main: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 5,
   },
   listActiveIcon: {
     marginLeft: 3,
@@ -58,7 +69,5 @@ const styles = createStyle({
   listName: {
     flex: 1,
     paddingLeft: 6,
-    paddingTop: 10,
-    paddingBottom: 10,
   },
 })

@@ -22,6 +22,26 @@ const loadTs = relativePath => {
   return module.exports
 }
 
+const loadTsWithMocks = (relativePath, mocks) => {
+  const filename = path.join(root, relativePath)
+  const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  }).outputText
+  const exports = {}
+  const module = { exports }
+  const localRequire = id => {
+    if (Object.prototype.hasOwnProperty.call(mocks, id)) return mocks[id]
+    throw new Error(`Unexpected require(${JSON.stringify(id)}) while loading ${relativePath}`)
+  }
+  // eslint-disable-next-line no-new-func
+  new Function('exports', 'module', 'require', code)(exports, module, localRequire)
+  return module.exports
+}
+
 test('design tokens expose unscaled spacing, typography, radius and touch values', () => {
   const tokens = loadTs('src/theme/tokens.ts')
   assert.equal(tokens.Touch.minTarget, 44)
@@ -102,11 +122,103 @@ test('list rows expose visible more menus instead of long-press-only actions', (
   assert.doesNotMatch(read('src/screens/Home/Views/Mylist/MusicList/ActiveList.tsx'), /onLongPress/)
 })
 
-test('single list removal asks for confirmation', () => {
-  const source = read('src/screens/Home/Views/Mylist/MusicList/listAction.ts')
-  assert.match(source, /list_remove_tip/)
-  assert.match(source, /confirmDialog\(/)
+test('single list removal asks for confirmation and only removes after confirm', async() => {
+  const calls = { confirm: [], remove: [] }
+  let confirmResult = false
+  const handleRemove = loadTsWithMocks('src/screens/Home/Views/Mylist/MusicList/listAction.ts', {
+    '@/core/list': {
+      __esModule: true,
+      addListMusics: async() => {},
+      removeListMusics: async(...args) => { calls.remove.push(args) },
+      updateListMusicPosition: async() => {},
+      updateListMusics: async() => {},
+    },
+    '@/core/player/player': { __esModule: true, playList: async() => {}, playListById: async() => {}, playNext: async() => {} },
+    '@/core/player/tempPlayList': { __esModule: true, addTempPlayList: () => {} },
+    '@/store/setting/state': {
+      __esModule: true,
+      default: {
+        setting: {
+          'list.addMusicLocationType': 'bottom',
+          'common.shareType': 'copy',
+          'download.fileName': '{name}',
+        },
+      },
+    },
+    '@/utils': { __esModule: true, similar: () => 0, sortInsert: () => {}, toOldMusicInfo: musicInfo => musicInfo },
+    '@/utils/tools': {
+      __esModule: true,
+      confirmDialog: async(options) => {
+        calls.confirm.push(options)
+        return confirmResult
+      },
+      openUrl: async() => {},
+      shareMusic: () => {},
+      toast: () => {},
+    },
+    '@/core/dislikeList': { __esModule: true, addDislikeInfo: async() => {}, hasDislike: () => false },
+    '@/store/player/state': { __esModule: true, default: { playMusicInfo: { musicInfo: null, listId: null } } },
+    '@/utils/musicSdk': { __esModule: true, default: {} },
+    '@/utils/listManage': { __esModule: true, getListMusicSync: () => [] },
+    '@/core/music/downloader': { __esModule: true, downloadMusicToLocal: async() => {}, isMusicDownloading: () => false },
+    '@/utils/data': { __esModule: true, clearMusicUrlByMusic: async() => {} },
+  }).handleRemove
+
+  const previousI18n = global.i18n
+  global.i18n = {
+    t: (key, values) => values ? `${key}:${JSON.stringify(values)}` : key,
+  }
+  try {
+    const musicInfo = { id: 'music-1', name: 'Song', singer: 'Singer', meta: { albumName: '' } }
+    let cancelCount = 0
+    const onCancel = () => { cancelCount++ }
+
+    await handleRemove('list-1', musicInfo, [], onCancel)
+    assert.equal(calls.confirm.length, 1)
+    assert.deepEqual(calls.confirm[0], {
+      message: 'list_remove_tip:{"name":"Song"}',
+      confirmButtonText: 'list_remove_tip_button',
+    })
+    assert.equal(calls.remove.length, 0, 'must not remove when confirmation is cancelled')
+    assert.equal(cancelCount, 0)
+
+    confirmResult = true
+    await handleRemove('list-1', musicInfo, [], onCancel)
+    assert.equal(calls.confirm.length, 2)
+    assert.deepEqual(calls.confirm[1], calls.confirm[0])
+    assert.deepEqual(calls.remove, [['list-1', ['music-1']]])
+    assert.equal(cancelCount, 0)
+
+    await handleRemove('list-1', musicInfo, [{ id: 'music-a' }, { id: 'music-b' }], onCancel)
+    assert.equal(calls.confirm.length, 3)
+    assert.equal(calls.confirm[2].message, 'list_remove_music_multi_tip:{"num":2}')
+    assert.deepEqual(calls.remove[1], ['list-1', ['music-a', 'music-b']])
+    assert.equal(cancelCount, 1)
+  } finally {
+    global.i18n = previousI18n
+  }
   assert.match(read('src/screens/Home/Views/Mylist/MusicList/ListMenu.tsx'), /list_remove_music/)
+})
+
+test('board rows keep the more action as a sibling accessible control', () => {
+  const source = read('src/screens/Home/Views/Leaderboard/BoardsList/ListItem.tsx')
+  assert.match(source, /<View[\s\S]*?<Button[\s\S]*?<\/Button>\s*<MoreButton/)
+  assert.doesNotMatch(source, /<Button[\s\S]*?<MoreButton[\s\S]*?<\/Button>/)
+  assert.match(source, /minHeight: 44/)
+})
+
+test('accessibility label templates interpolate names in every language', () => {
+  for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
+    const lang = JSON.parse(read(`src/lang/${locale}.json`))
+    assert.match(lang.search_history_remove, /\{name\}/, `${locale} search_history_remove must include {name}`)
+    assert.match(lang.play_detail_open_label, /\{name\}/, `${locale} play_detail_open_label must include {name}`)
+  }
+  const history = read('src/screens/Home/Views/Search/BlankView/HistorySearch.tsx')
+  assert.match(history, /label=\{t\('search_history_remove', \{ name: keyword \}\)\}/)
+  assert.doesNotMatch(history, /：/)
+  const title = read('src/components/player/PlayerBar/components/Title.tsx')
+  assert.match(title, /t\('play_detail_open_label', \{ name: title \}\)/)
+  assert.doesNotMatch(title, /：/)
 })
 
 test('multi-select has an explicit visible entry in each list surface', () => {
@@ -216,7 +328,7 @@ test('shared controls expose button roles and labels', () => {
   const input = read('src/components/common/Input.tsx')
   assert.match(input, /accessibilityLabel=\{t\('clear_input'\)\}/)
   assert.match(input, /hitSlop=/)
-  assert.match(read('src/screens/Home/Views/Search/HeaderBar/SearchInput.tsx'), /t\('search_placeholder'\)/)
+  assert.match(read('src/screens/Home/Views/Search/HeaderBar/SearchInput.tsx'), /t\('search_input_placeholder'\)/)
   const aside = read('src/screens/Home/Horizontal/Aside.tsx')
   assert.match(aside, /accessibilityLabel=\{t\(id\)\}/)
   for (const file of [
@@ -269,7 +381,7 @@ test('lists share loading, empty and retry states', () => {
   }
   for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
     const lang = JSON.parse(read(`src/lang/${locale}.json`))
-    for (const key of ['list_empty', 'list_retry', 'clear_input', 'search_placeholder', 'source_selector_label', 'play_detail_open']) {
+    for (const key of ['list_empty', 'list_retry', 'clear_input', 'search_input_placeholder', 'source_selector_label', 'play_detail_open']) {
       assert.ok(lang[key], `${locale} missing ${key}`)
     }
   }
