@@ -164,3 +164,15 @@ test('discover navigation uses one segmented header and no stacked titles', () =
   assert.match(read('src/screens/Home/Views/Search/index.tsx'), /<SearchTypeSelector \/>/)
   assert.match(read('src/components/common/SegmentedTabs.tsx'), /minHeight:\s*Touch\.minTarget/)
 })
+
+test('settings headers show the current category title in both orientations', () => {
+  const vertical = read('src/screens/Home/Views/Setting/Vertical/Main.tsx')
+  assert.match(vertical, /t\(`setting_\$\{activeId\}`\)/)
+  assert.doesNotMatch(vertical, />\{t\('back'\)\}</)
+  assert.match(vertical, /IconButton/)
+  const horizontal = read('src/screens/Home/Views/Setting/Horizontal/index.tsx')
+  assert.match(horizontal, /t\(`setting_\$\{activeId\}`\)/)
+  for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
+    assert.ok(JSON.parse(read(`src/lang/${locale}.json`)).setting_help)
+  }
+})

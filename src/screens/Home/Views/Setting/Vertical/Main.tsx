@@ -6,6 +6,7 @@ import { useI18n } from '@/lang'
 import { createStyle } from '@/utils/tools'
 import { BorderWidths } from '@/theme'
 import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import Text from '@/components/common/Text'
 import SettingContent from '../Main'
 import {
@@ -73,16 +74,14 @@ export default () => {
     return (
       <View style={styles.container}>
         <View style={{ ...styles.detailHeader, borderBottomColor: theme['c-border-background'] }}>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={t('back')}
+          <IconButton
+            name="back-2"
+            size={19}
+            label={t('back')}
             testID="setting-detail-back"
-            style={styles.backButton}
             onPress={handleBack}
-          >
-            <Icon name="back-2" size={19} color={theme['c-font']} />
-          </TouchableOpacity>
-          <Text size={16} numberOfLines={1}>{t('back')}</Text>
+          />
+          <Text accessibilityRole="header" size={16} numberOfLines={1}>{t(`setting_${activeId}`)}</Text>
         </View>
         <ScrollView
           keyboardShouldPersistTaps={'always'}
@@ -160,12 +159,6 @@ const styles = createStyle({
     alignItems: 'center',
     paddingRight: 16,
     borderBottomWidth: BorderWidths.normal,
-  },
-  backButton: {
-    width: 46,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   detailContent: {
     padding: 15,

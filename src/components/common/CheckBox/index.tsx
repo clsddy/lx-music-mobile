@@ -61,7 +61,13 @@ export default ({ check, label, children, onChange, helpTitle, helpDesc, disable
       })
     }
     return (helpTitle ?? helpDesc) ? (
-      <TouchableOpacity style={styles.helpBtn} onPress={handleShowHelp}>
+      <TouchableOpacity
+        style={styles.helpBtn}
+        accessibilityRole="button"
+        accessibilityLabel={helpTitle ?? global.i18n.t('setting_help')}
+        hitSlop={10}
+        onPress={handleShowHelp}
+      >
         <Icon size={15 * size} name="help" />
       </TouchableOpacity>
     ) : null
@@ -96,6 +102,7 @@ const styles = createStyle({
   content: {
     flexGrow: 0,
     flexShrink: 1,
+    minHeight: 44,
     marginRight: 15,
     alignItems: 'center',
     flexDirection: 'row',
