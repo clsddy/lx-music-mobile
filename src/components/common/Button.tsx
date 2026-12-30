@@ -1,6 +1,6 @@
 import { useTheme } from '@/store/theme/hook'
 import { useMemo, useRef, useImperativeHandle, forwardRef } from 'react'
-import { Pressable, type PressableProps, StyleSheet, type View, type ViewProps } from 'react-native'
+import { Pressable, type PressableProps, type View, type ViewProps } from 'react-native'
 // import { AppColors } from '@/theme'
 
 
@@ -35,7 +35,11 @@ export default forwardRef<BtnType, BtnProps>(({ ripple: propsRipple = {}, disabl
     <Pressable
       android_ripple={ripple}
       disabled={disabled}
-      style={StyleSheet.compose({ opacity: disabled ? 0.3 : 1 }, style)}
+      accessibilityState={{ disabled: !!disabled }}
+      style={({ pressed }) => [
+        { opacity: disabled ? 0.3 : pressed ? 0.7 : 1 },
+        style,
+      ]}
       {...props}
       ref={btnRef}
     >
