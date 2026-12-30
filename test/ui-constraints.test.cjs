@@ -162,6 +162,7 @@ test('discover navigation uses one segmented header and no stacked titles', () =
     assert.doesNotMatch(header, /SearchTypeSelector/)
   }
   assert.match(read('src/screens/Home/Views/Search/index.tsx'), /<SearchTypeSelector \/>/)
+  assert.doesNotMatch(read('src/screens/Home/Views/Search/SearchTypeSelector.tsx'), /flexDirection: 'row'/)
   assert.match(read('src/components/common/SegmentedTabs.tsx'), /minHeight:\s*Touch\.minTarget/)
 })
 

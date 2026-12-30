@@ -46,7 +46,7 @@ export default () => {
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: 'row',
+    alignSelf: 'stretch',
     paddingHorizontal: Space.sm,
     paddingVertical: Space.xxs,
   },
