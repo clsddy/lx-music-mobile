@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { View } from 'react-native'
 
-import Progress from '@/components/player/ProgressBar'
+import SeekBar from '@/components/player/SeekBar'
 import Status from './Status'
 import { usePlayerMusicInfo, useProgress } from '@/store/player/hook'
 import { useTheme } from '@/store/theme/hook'
@@ -10,11 +10,8 @@ import Text from '@/components/common/Text'
 import { useBufferProgress } from '@/plugins/player'
 import Badge from '@/components/common/Badge'
 
-// const FONT_SIZE = 13
-
 const PlayTimeCurrent = ({ timeStr }: { timeStr: string }) => {
   const theme = useTheme()
-  // console.log(timeStr)
   return <Text color={theme['c-500']}>{timeStr}</Text>
 }
 
@@ -28,14 +25,19 @@ export default () => {
   const playerMusicInfo = usePlayerMusicInfo()
   const buffered = useBufferProgress()
 
-  // console.log('render playInfo')
-
   return (
     <>
-      <View style={styles.progress}><Progress progress={progress} duration={maxPlayTime} buffered={buffered} /></View>
+      <View style={styles.progress}>
+        <SeekBar
+          progress={progress}
+          duration={maxPlayTime}
+          buffered={buffered}
+          testID="play-detail-seek"
+        />
+      </View>
       <View style={styles.info}>
         <PlayTimeCurrent timeStr={nowPlayTimeStr} />
-        <View style={styles.status} >
+        <View style={styles.status}>
           <Status />
         </View>
         {playerMusicInfo.quality ? <Badge type="tertiary">{playerMusicInfo.quality}</Badge> : null}
@@ -56,8 +58,6 @@ const styles = createStyle({
   info: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    // alignItems: 'center',
-    // backgroundColor: '#ccc',
   },
   status: {
     flexGrow: 1,

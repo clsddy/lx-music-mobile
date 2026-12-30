@@ -1,10 +1,9 @@
-import { TouchableOpacity } from 'react-native'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import { useIsPlay } from '@/store/player/hook'
 import { useTheme } from '@/store/theme/hook'
 import { playNext, playPrev, togglePlay } from '@/core/player/player'
-import { createStyle } from '@/utils/tools'
 import { useHorizontalMode } from '@/utils/hooks'
+import { useI18n } from '@/lang'
 
 const BTN_SIZE = 24
 const handlePlayPrev = () => {
@@ -16,32 +15,48 @@ const handlePlayNext = () => {
 
 const PlayPrevBtn = () => {
   const theme = useTheme()
+  const t = useI18n()
 
   return (
-    <TouchableOpacity style={styles.cotrolBtn} activeOpacity={0.5} onPress={handlePlayPrev}>
-      <Icon name='prevMusic' color={theme['c-button-font']} size={BTN_SIZE} />
-    </TouchableOpacity>
+    <IconButton
+      name="prevMusic"
+      label={t('play_prev')}
+      color={theme['c-button-font']}
+      size={BTN_SIZE}
+      onPress={handlePlayPrev}
+    />
   )
 }
 
 const PlayNextBtn = () => {
   const theme = useTheme()
+  const t = useI18n()
 
   return (
-    <TouchableOpacity style={styles.cotrolBtn} activeOpacity={0.5} onPress={handlePlayNext}>
-      <Icon name='nextMusic' color={theme['c-button-font']} size={BTN_SIZE} />
-    </TouchableOpacity>
+    <IconButton
+      name="nextMusic"
+      label={t('play_next')}
+      color={theme['c-button-font']}
+      size={BTN_SIZE}
+      onPress={handlePlayNext}
+    />
   )
 }
 
 const TogglePlayBtn = () => {
   const isPlay = useIsPlay()
   const theme = useTheme()
+  const t = useI18n()
 
   return (
-    <TouchableOpacity style={styles.cotrolBtn} activeOpacity={0.5} onPress={togglePlay}>
-      <Icon name={isPlay ? 'pause' : 'play'} color={theme['c-button-font']} size={BTN_SIZE} />
-    </TouchableOpacity>
+    <IconButton
+      name={isPlay ? 'pause' : 'play'}
+      label={t(isPlay ? 'pause' : 'play')}
+      color={theme['c-button-font']}
+      size={BTN_SIZE}
+      testID="player-bar-toggle"
+      onPress={togglePlay}
+    />
   )
 }
 
@@ -49,30 +64,9 @@ export default () => {
   const isHorizontalMode = useHorizontalMode()
   return (
     <>
-      {/* <TouchableOpacity activeOpacity={0.5} onPress={toggleNextPlayMode}>
-        <Text style={{ ...styles.cotrolBtn }}>
-          <Icon name={playModeIcon} style={{ color: theme.secondary10 }} size={18} />
-        </Text>
-      </TouchableOpacity>
-    */}
-      {/* {btnPrev} */}
       { isHorizontalMode ? <PlayPrevBtn /> : null }
       <TogglePlayBtn />
       <PlayNextBtn />
     </>
   )
 }
-
-
-const styles = createStyle({
-  cotrolBtn: {
-    width: 46,
-    height: 46,
-    justifyContent: 'center',
-    alignItems: 'center',
-
-    // backgroundColor: '#ccc',
-    shadowOpacity: 1,
-    textShadowRadius: 1,
-  },
-})
