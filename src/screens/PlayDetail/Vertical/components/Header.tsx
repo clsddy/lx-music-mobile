@@ -17,6 +17,7 @@ import { useSetting } from '@/store/setting/hook'
 import { isSoundEffectActive } from '@/plugins/player/soundEffect'
 import Btn from './Btn'
 import TimeoutExitBtn from './TimeoutExitBtn'
+import { useI18n } from '@/lang'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
@@ -40,6 +41,7 @@ export default memo(() => {
   const statusBarHeight = useStatusbarHeight()
   const theme = useTheme()
   const setting = useSetting()
+  const t = useI18n()
 
   const back = () => {
     void pop(commonState.componentIds.playDetail!)
@@ -50,16 +52,21 @@ export default memo(() => {
   const showSoundEffect = () => {
     soundEffectPopupRef.current?.show()
   }
+  const locateInList = () => {
+    global.app_event.jumpListPosition()
+    void pop(commonState.componentIds.playDetail!)
+  }
 
   return (
     <View style={{ height: HEADER_HEIGHT + statusBarHeight, paddingTop: statusBarHeight }} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_header}>
       <StatusBar />
       <View style={styles.container}>
-        <Btn icon="chevron-left" onPress={back} />
+        <Btn icon="chevron-left" label={t('back')} onPress={back} />
         <Title />
         <TimeoutExitBtn />
-        <Btn icon="slider" color={isSoundEffectActive(setting) ? theme['c-primary-font-active'] : undefined} onPress={showSoundEffect} />
-        <Btn icon="setting" size={16} onPress={showSetting} />
+        <Btn icon="list-order" label={t('player_locate_in_list')} onPress={locateInList} />
+        <Btn icon="slider" label={t('setting_play_sound_effect')} color={isSoundEffectActive(setting) ? theme['c-primary-font-active'] : undefined} onPress={showSoundEffect} />
+        <Btn icon="setting" label={t('play_detail_setting_title')} size={16} onPress={showSetting} />
       </View>
       <SoundEffectPopup ref={soundEffectPopupRef} layoutMode="stacked" />
       <SettingPopup ref={popupRef} direction="vertical" />

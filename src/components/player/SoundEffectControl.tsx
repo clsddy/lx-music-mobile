@@ -344,7 +344,6 @@ const EnvironmentSection = memo(({
   onUserPresetLongPress: (preset: LX.SoundEffect.ConvolutionPreset) => void
 }) => {
   const t = useI18n()
-  const theme = useTheme()
   const disabledConvolution = !selectedSource
 
   return (

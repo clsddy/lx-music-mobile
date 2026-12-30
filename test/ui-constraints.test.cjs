@@ -176,3 +176,32 @@ test('settings headers show the current category title in both orientations', ()
     assert.ok(JSON.parse(read(`src/lang/${locale}.json`)).setting_help)
   }
 })
+
+test('play detail exposes a visible locate-in-list action and labelled header controls', () => {
+  for (const file of [
+    'src/screens/PlayDetail/Vertical/components/Header.tsx',
+    'src/screens/PlayDetail/Horizontal/components/Header.tsx',
+  ]) {
+    const source = read(file)
+    assert.match(source, /jumpListPosition\(\)/)
+    assert.match(source, /player_locate_in_list/)
+    assert.match(source, /(?:label|accessibilityLabel)=\{t\('back'\)\}/)
+  }
+  for (const file of [
+    'src/screens/PlayDetail/Vertical/components/Btn.tsx',
+    'src/screens/PlayDetail/Horizontal/components/Btn.tsx',
+    'src/screens/PlayDetail/Vertical/Player/components/MoreBtn/Btn.tsx',
+    'src/screens/PlayDetail/Horizontal/MoreBtn/Btn.tsx',
+  ]) {
+    const source = read(file)
+    assert.match(source, /label: string/)
+    assert.match(source, /accessibilityLabel=\{label\}/)
+  }
+  for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
+    const lang = JSON.parse(read(`src/lang/${locale}.json`))
+    assert.ok(lang.player_locate_in_list)
+    assert.ok(lang.player_comment)
+    assert.ok(lang.player_desktop_lyric)
+    assert.ok(lang.player_play_mode)
+  }
+})

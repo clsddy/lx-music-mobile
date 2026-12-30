@@ -16,6 +16,7 @@ import SettingPopup, { type SettingPopupType } from '../../components/SettingPop
 import SoundEffectPopup, { type SoundEffectPopupType } from '../../components/SoundEffectPopup'
 import { useSetting } from '@/store/setting/hook'
 import { isSoundEffectActive } from '@/plugins/player/soundEffect'
+import { useI18n } from '@/lang'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
@@ -37,6 +38,7 @@ export default memo(() => {
   const soundEffectPopupRef = useRef<SoundEffectPopupType>(null)
   const theme = useTheme()
   const setting = useSetting()
+  const t = useI18n()
 
   const back = () => {
     void pop(commonState.componentIds.playDetail!)
@@ -47,17 +49,27 @@ export default memo(() => {
   const showSoundEffect = () => {
     soundEffectPopupRef.current?.show()
   }
+  const locateInList = () => {
+    global.app_event.jumpListPosition()
+    void pop(commonState.componentIds.playDetail!)
+  }
 
   return (
     <View style={{ height: HEADER_HEIGHT }} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_header}>
       <View style={styles.container}>
-        <TouchableOpacity onPress={back} style={{ ...styles.button, width: HEADER_HEIGHT }}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={t('back')}
+          onPress={back}
+          style={{ ...styles.button, width: HEADER_HEIGHT }}
+        >
           <Icon name="chevron-left" size={18} />
         </TouchableOpacity>
         <Title />
         <CommentBtn />
-        <Btn icon="slider" color={isSoundEffectActive(setting) ? theme['c-primary-font-active'] : undefined} onPress={showSoundEffect} />
-        <Btn icon="setting" size={18} onPress={showSetting} />
+        <Btn icon="list-order" label={t('player_locate_in_list')} onPress={locateInList} />
+        <Btn icon="slider" label={t('setting_play_sound_effect')} color={isSoundEffectActive(setting) ? theme['c-primary-font-active'] : undefined} onPress={showSoundEffect} />
+        <Btn icon="setting" label={t('play_detail_setting_title')} size={18} onPress={showSetting} />
       </View>
       <SoundEffectPopup ref={soundEffectPopupRef} position="bottom" layoutMode="split" />
       <SettingPopup ref={popupRef} position="left" direction="horizontal" />
