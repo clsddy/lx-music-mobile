@@ -4,6 +4,7 @@ import { useTextShadow, useTheme } from '@/store/theme/hook'
 import { setSpText } from '@/utils/pixelRatio'
 import { useAnimateColor } from '@/utils/hooks/useAnimateColor'
 import { DEFAULT_DURATION, useAnimateNumber } from '@/utils/hooks/useAnimateNumber'
+import { FontSize, type FontSizeKey } from '@/theme/tokens'
 // import { AppColors } from '@/theme'
 
 export interface TextProps extends _TextProps {
@@ -11,6 +12,10 @@ export interface TextProps extends _TextProps {
    * 字体大小
    */
   size?: number
+  /**
+   * 语义字号（优先于 size）
+   */
+  variant?: FontSizeKey
   /**
    * 字体颜色
    */
@@ -29,19 +34,20 @@ export interface TextProps extends _TextProps {
 //   }
 // }
 
-export default memo(({ style, size = 15, color, children, ...props }: TextProps) => {
+export default memo(({ style, size = 15, variant, color, children, ...props }: TextProps) => {
   const theme = useTheme()
   const textShadow = useTextShadow()
+  const fontSize = setSpText(variant ? FontSize[variant] : size)
   style = StyleSheet.compose(textShadow ? {
     // fontFamily: 'System',
     textShadowColor: theme['c-primary-dark-300-alpha-800'],
     textShadowOffset: { width: 0.2, height: 0.2 },
     textShadowRadius: 2,
-    fontSize: setSpText(size),
+    fontSize,
     color: color ?? theme['c-font'],
   } : {
     // fontFamily: 'System',
-    fontSize: setSpText(size),
+    fontSize,
     color: color ?? theme['c-font'],
   }, style)
 

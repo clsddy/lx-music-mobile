@@ -1,11 +1,17 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { FlatList, TouchableOpacity, View } from 'react-native'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AccessibilityInfo, FlatList, View } from 'react-native'
 import Text from '@/components/common/Text'
+import Button from '@/components/common/Button'
+import Icon from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
+import MoreButton from '@/components/common/MoreButton'
+import Menu from '@/components/common/Menu'
 import { confirmDialog, createStyle, toast } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
-import { Icon } from '@/components/common/Icon'
 import { useNavActiveId } from '@/store/common/hook'
+import { useI18n } from '@/lang'
 import { BorderWidths } from '@/theme'
+import { Radius, Space, Touch } from '@/theme/tokens'
 import { sizeFormate } from '@/utils'
 import { getDownloadTasks, removeDownloadTask } from '@/core/music/downloader'
 import { getManualLibrary, onMediaLibraryEvent } from '@/core/mediaLibrary'
@@ -20,22 +26,9 @@ const ProgressBar = memo(({ progress }) => {
   )
 })
 
-const IconAction = memo(({ name, onPress, onLongPress, danger = false }) => {
+const DownloadRow = memo(({ item, error, onPlay, onShowMenu }) => {
   const theme = useTheme()
-  return (
-    <TouchableOpacity
-      style={[styles.iconBtn, { backgroundColor: danger ? theme['c-primary-background-hover'] : theme['c-button-background'] }]}
-      onPress={onPress}
-      onLongPress={onLongPress}
-      activeOpacity={0.75}
-    >
-      <Icon name={name} size={14} color={danger ? theme['c-font'] : theme['c-button-font']} />
-    </TouchableOpacity>
-  )
-})
-
-const DownloadRow = memo(({ item, onPlay, onRemoveRecord, onRemoveFile }) => {
-  const theme = useTheme()
+  const t = useI18n()
   const sizeText = useMemo(() => {
     if (item.total > 0) return `${sizeFormate(item.downloaded || 0)} / ${sizeFormate(item.total)}`
     if (item.size != null) return sizeFormate(item.size || 0)
@@ -43,8 +36,8 @@ const DownloadRow = memo(({ item, onPlay, onRemoveRecord, onRemoveFile }) => {
   }, [item.downloaded, item.size, item.total])
   const isRunning = item.status === 'run' || item.status === 'waiting'
   const isCompleted = item.status === 'completed'
-  const location = item.locationKey ? global.i18n.t(item.locationKey) : ''
-  const status = item.statusText || (item.status === 'completed' ? global.i18n.t('download_status_completed') : item.status)
+  const location = item.locationKey ? t(item.locationKey) : ''
+  const status = item.statusText || (item.status === 'completed' ? t('download_status_completed') : item.status)
   const subtitle = [item.quality, location, status, sizeText].filter(Boolean).join(' · ')
 
   return (
@@ -58,17 +51,34 @@ const DownloadRow = memo(({ item, onPlay, onRemoveRecord, onRemoveFile }) => {
       <Icon name="music_time" size={16} color={isCompleted ? theme['c-primary-font-active'] : theme['c-primary-font']} />
       <View style={styles.rowCenter}>
         <Text numberOfLines={1}>{item.name}</Text>
-        <Text size={11} color={theme['c-font-label']} numberOfLines={1}>{subtitle}</Text>
+        <Text variant="caption" color={theme['c-font-label']} numberOfLines={1}>{subtitle}</Text>
         {isRunning ? <ProgressBar progress={item.progress || 0} /> : null}
+        {error
+          ? <Text
+              style={styles.rowError}
+              variant="small"
+              color={theme['c-primary-font-active']}
+              numberOfLines={2}
+              accessibilityLiveRegion="polite"
+            >{error}</Text>
+          : null}
       </View>
       <View style={styles.rowActions}>
-        {isCompleted ? <IconAction name="play-outline" onPress={() => { onPlay(item).catch(() => {}) }} /> : null}
+        {isCompleted
+          ? <IconButton
+              name="play-outline"
+              label={t('play')}
+              variant="filled"
+              testID={`download-play-${item.key}`}
+              onPress={() => { onPlay(item) }}
+            />
+          : null}
         {item.removable
-          ? <IconAction
-              name="remove"
-              danger
-              onPress={() => { onRemoveRecord(item).catch(() => {}) }}
-              onLongPress={() => { onRemoveFile(item).catch(() => {}) }}
+          ? <MoreButton
+              label={t('download_more_actions')}
+              variant="filled"
+              testID={`download-more-${item.key}`}
+              onShowMenu={position => { onShowMenu(item, position) }}
             />
           : null}
       </View>
@@ -77,12 +87,38 @@ const DownloadRow = memo(({ item, onPlay, onRemoveRecord, onRemoveFile }) => {
 })
 
 export default () => {
-  const t = (key, options) => global.i18n.t(key, options)
+  const t = useI18n()
   const theme = useTheme()
   const navActiveId = useNavActiveId()
   const [isLoading, setLoading] = useState(false)
   const [entries, setEntries] = useState([])
   const [tasks, setTasks] = useState([])
+  const [rowErrors, setRowErrors] = useState({})
+  const [menus, setMenus] = useState([])
+  const menuRef = useRef(null)
+  const menuItemRef = useRef(null)
+  const rowErrorTimersRef = useRef({})
+
+  const showRowError = useCallback((key, message) => {
+    setRowErrors(prev => ({ ...prev, [key]: message }))
+    AccessibilityInfo.announceForAccessibility?.(message)
+    const timers = rowErrorTimersRef.current
+    if (timers[key]) clearTimeout(timers[key])
+    timers[key] = setTimeout(() => {
+      delete timers[key]
+      setRowErrors(prev => {
+        if (!(key in prev)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }, 5000)
+  }, [])
+
+  useEffect(() => () => {
+    const timers = rowErrorTimersRef.current
+    Object.keys(timers).forEach(key => { clearTimeout(timers[key]) })
+  }, [])
 
   const refresh = useCallback(async(showLoading = false) => {
     if (showLoading) setLoading(true)
@@ -177,33 +213,36 @@ export default () => {
       .catch(() => {})
   }
 
-  const handlePlay = async(item) => {
+  const handlePlay = useCallback(async(item) => {
     if (!item.manualEntryId) return
-    const result = await playManualEntry(item.manualEntryId)
-    if (!result.ok) {
-      toast(t('setting_download_external_unavailable'), 'long')
+    try {
+      const result = await playManualEntry(item.manualEntryId)
+      if (!result.ok) showRowError(item.key, t('setting_download_external_unavailable'))
+    } catch {
+      showRowError(item.key, t('download_failed'))
     }
-  }
+  }, [showRowError, t])
 
-  const handleRemoveRecord = async(item) => {
-    if (item.taskId) {
-      if (!await confirmDialog({
-        title: '删除下载记录',
-        message: `确定删除 ${item.name} 的下载记录吗？\n长按删除按钮可直接删除文件。`,
-      })) return
+  const handleRemoveRecord = useCallback(async(item) => {
+    if (!item.taskId) return
+    if (!await confirmDialog({
+      title: t('download_remove_record_title'),
+      message: t('download_remove_record_message', { name: item.name }),
+    })) return
+    try {
       await removeDownloadTask(item.taskId, false)
-    } else {
-      await handleRemoveFile(item)
+    } catch (err) {
+      showRowError(item.key, err?.message || t('download_failed'))
       return
     }
     await refresh(false)
-  }
+  }, [refresh, showRowError, t])
 
-  const handleRemoveFile = async(item) => {
+  const handleRemoveFile = useCallback(async(item) => {
     if (!item.removable) return
     if (!await confirmDialog({
-      title: '删除下载文件',
-      message: `确定删除 ${item.name} 吗？`,
+      title: t('download_remove_file_title'),
+      message: t('download_remove_file_message', { name: item.name }),
     })) return
     try {
       if (item.taskId) {
@@ -216,11 +255,30 @@ export default () => {
       const message = err?.message == 'The item is currently playing'
         ? t('download_currently_playing')
         : err?.message || t('download_failed')
-      toast(message, 'long')
+      showRowError(item.key, message)
       return
     }
     await refresh(false)
-  }
+  }, [refresh, showRowError, t])
+
+  const handleShowMenu = useCallback((item, position) => {
+    menuItemRef.current = item
+    const menu = []
+    if (item.taskId) menu.push({ action: 'removeRecord', label: t('download_remove_record') })
+    if (item.removable) menu.push({ action: 'removeFile', label: t('download_remove_file') })
+    setMenus(menu)
+    menuRef.current?.show(position)
+  }, [t])
+
+  const handleMenuPress = useCallback(({ action }) => {
+    const item = menuItemRef.current
+    if (!item) return
+    if (action == 'removeRecord') {
+      handleRemoveRecord(item).catch(() => {})
+    } else if (action == 'removeFile') {
+      handleRemoveFile(item).catch(() => {})
+    }
+  }, [handleRemoveFile, handleRemoveRecord])
 
   return (
     <View style={styles.container}>
@@ -228,9 +286,14 @@ export default () => {
         styles.header,
         { borderBottomColor: theme['c-border-background'] },
       ]}>
-        <TouchableOpacity style={styles.refreshBtn} onPress={handleRefreshPress} activeOpacity={0.75}>
-          <Text size={12}>{t('download_refresh')}</Text>
-        </TouchableOpacity>
+        <Button
+          style={[styles.refreshBtn, { minHeight: Touch.minTarget }]}
+          accessibilityRole="button"
+          accessibilityLabel={t('download_refresh')}
+          onPress={handleRefreshPress}
+        >
+          <Text variant="small">{t('download_refresh')}</Text>
+        </Button>
       </View>
       {
         isLoading
@@ -241,18 +304,20 @@ export default () => {
                 data={mergedList}
                 contentContainerStyle={styles.list}
                 keyExtractor={item => item.key}
+                extraData={rowErrors}
                 renderItem={({ item }) => (
                   <DownloadRow
                     item={item}
+                    error={rowErrors[item.key]}
                     onPlay={handlePlay}
-                    onRemoveRecord={handleRemoveRecord}
-                    onRemoveFile={handleRemoveFile}
+                    onShowMenu={handleShowMenu}
                   />
                 )}
               />
               )
             : <Text style={styles.tip} color={theme['c-font-label']}>{t('download_empty')}</Text>
       }
+      <Menu ref={menuRef} menus={menus} onPress={handleMenuPress} width={240} height={44} />
     </View>
   )
 }
@@ -266,59 +331,54 @@ const styles = createStyle({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 10,
-    paddingHorizontal: 14,
+    paddingTop: Space.xs,
+    paddingBottom: Space.xs,
+    paddingHorizontal: Space.md,
   },
   refreshBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 14,
+    paddingHorizontal: Space.sm,
+    paddingVertical: Space.xs,
+    borderRadius: Radius.lg,
   },
   list: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingHorizontal: Space.sm,
+    paddingVertical: Space.sm,
   },
   row: {
     borderWidth: BorderWidths.normal,
-    borderRadius: 12,
-    marginBottom: 8,
-    paddingHorizontal: 12,
+    borderRadius: Radius.lg,
+    marginBottom: Space.xs,
+    paddingHorizontal: Space.sm,
     paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
   },
   rowCenter: {
     flex: 1,
-    paddingLeft: 8,
+    paddingLeft: Space.xs,
   },
   rowActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginLeft: 8,
+    marginLeft: Space.xxs,
   },
-  iconBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 6,
+  rowError: {
+    marginTop: 2,
   },
   progressTrack: {
     height: 4,
-    borderRadius: 4,
+    borderRadius: Radius.xs,
     overflow: 'hidden',
-    marginTop: 8,
+    marginTop: Space.xs,
   },
   progressBar: {
     height: '100%',
-    borderRadius: 4,
+    borderRadius: Radius.xs,
   },
   tip: {
     textAlign: 'center',
-    paddingVertical: 24,
+    paddingVertical: Space.xl,
   },
 })

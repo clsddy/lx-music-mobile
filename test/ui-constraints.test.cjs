@@ -1,0 +1,88 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const test = require('node:test')
+const ts = require('typescript')
+
+const root = path.join(__dirname, '..')
+const read = relativePath => fs.readFileSync(path.join(root, relativePath), 'utf8')
+
+const loadTs = relativePath => {
+  const filename = path.join(root, relativePath)
+  const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText
+  const exports = {}
+  const module = { exports }
+  // eslint-disable-next-line no-new-func
+  new Function('exports', 'module', code)(exports, module)
+  return module.exports
+}
+
+test('design tokens expose unscaled spacing, typography, radius and touch values', () => {
+  const tokens = loadTs('src/theme/tokens.ts')
+  assert.equal(tokens.Touch.minTarget, 44)
+  assert.deepEqual(Object.values(tokens.Space), [4, 8, 12, 16, 20, 24])
+  assert.ok(tokens.FontSize.caption < tokens.FontSize.small)
+  assert.ok(tokens.FontSize.small < tokens.FontSize.bodyLg)
+  assert.ok(tokens.FontSize.bodyLg < tokens.FontSize.heading)
+  assert.ok(tokens.Radius.xs < tokens.Radius.lg)
+})
+
+test('IconButton enforces a 44dp touch target and an accessibility label', () => {
+  const source = read('src/components/common/IconButton.tsx')
+  assert.match(source, /accessibilityRole="button"/)
+  assert.match(source, /accessibilityLabel=\{label\}/)
+  assert.match(source, /minWidth:\s*Touch\.minTarget/)
+  assert.match(source, /minHeight:\s*Touch\.minTarget/)
+})
+
+test('download list actions are explicit and localized instead of hidden long press', () => {
+  const source = read('src/screens/Home/Views/Download/index.js')
+  assert.doesNotMatch(source, /onLongPress/)
+  assert.doesNotMatch(source, /[\u4e00-\u9fff]/)
+  assert.match(source, /download_remove_record/)
+  assert.match(source, /download_remove_file/)
+  assert.match(source, /download_remove_record_message/)
+  assert.match(source, /download_remove_file_message/)
+  assert.match(source, /download_more_actions/)
+  assert.match(source, /showRowError/)
+  assert.match(source, /confirmDialog\(/)
+})
+
+test('download action copy exists in all three languages', () => {
+  const keys = [
+    'download_remove_record',
+    'download_remove_file',
+    'download_remove_record_title',
+    'download_remove_record_message',
+    'download_remove_file_title',
+    'download_remove_file_message',
+    'download_more_actions',
+  ]
+  for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
+    const messages = JSON.parse(read(`src/lang/${locale}.json`))
+    for (const key of keys) {
+      assert.equal(typeof messages[key], 'string', `${locale} missing ${key}`)
+      assert.ok(messages[key].trim().length > 0, `${locale} has empty ${key}`)
+    }
+    assert.match(messages.download_remove_record_message, /\{name\}/)
+    assert.match(messages.download_remove_file_message, /\{name\}/)
+  }
+})
+
+test('all language files keep the same key set', () => {
+  const locales = ['zh-cn', 'zh-tw', 'en-us']
+  const keySets = locales.map(locale => new Set(Object.keys(JSON.parse(read(`src/lang/${locale}.json`)))))
+  for (let i = 0; i < locales.length; i++) {
+    for (let j = i + 1; j < locales.length; j++) {
+      const missing = [...keySets[i]].filter(key => !keySets[j].has(key))
+      const extra = [...keySets[j]].filter(key => !keySets[i].has(key))
+      assert.deepEqual(missing, [], `${locales[j]} missing keys from ${locales[i]}`)
+      assert.deepEqual(extra, [], `${locales[j]} has keys not in ${locales[i]}`)
+    }
+  }
+})
