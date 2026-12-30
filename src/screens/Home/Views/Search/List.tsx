@@ -11,6 +11,7 @@ interface ListProps {
 }
 export interface ListType {
   loadList: (text: string, source: MusicSource | SongListSource, type: SearchState['searchType']) => void
+  enterMultiSelect: () => void
 }
 
 export default forwardRef<ListType, ListProps>(({ onSearch }, ref) => {
@@ -20,6 +21,9 @@ export default forwardRef<ListType, ListProps>(({ onSearch }, ref) => {
   const blankViewRef = useRef<BlankViewType>(null)
 
   useImperativeHandle(ref, () => ({
+    enterMultiSelect() {
+      listRef.current?.enterMultiSelect()
+    },
     loadList(text, source, type) {
       if (text) {
         setShowListView(false)

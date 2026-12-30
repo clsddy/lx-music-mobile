@@ -5,6 +5,8 @@ import { createStyle } from '@/utils/tools'
 import LeftBar, { type LeftBarType, type LeftBarProps } from './LeftBar'
 import MusicList, { type MusicListType } from '../MusicList'
 import { getLeaderboardSetting, saveLeaderboardSetting } from '@/utils/data'
+import IconButton from '@/components/common/IconButton'
+import { useI18n } from '@/lang'
 // import { BorderWidths } from '@/theme'
 // import { useTheme } from '@/store/theme/hook'
 
@@ -13,6 +15,7 @@ export default () => {
   const leftBarRef = useRef<LeftBarType>(null)
   const musicListRef = useRef<MusicListType>(null)
   const isUnmountedRef = useRef(false)
+  const t = useI18n()
   // const theme = useTheme()
 
   const handleChangeBound: LeftBarProps['onChangeList'] = (source, id) => {
@@ -42,9 +45,19 @@ export default () => {
         ref={leftBarRef}
         onChangeList={handleChangeBound}
       />
-      <MusicList
-        ref={musicListRef}
-      />
+      <View style={styles.content}>
+        <View style={styles.toolbar}>
+          <IconButton
+            name="checkbox-blank-outline"
+            label={t('list_select_mode')}
+            testID="leaderboard-select-mode"
+            onPress={() => { musicListRef.current?.enterMultiSelect() }}
+          />
+        </View>
+        <MusicList
+          ref={musicListRef}
+        />
+      </View>
     </View>
   )
 }
@@ -58,5 +71,9 @@ const styles = createStyle({
   },
   content: {
     flex: 1,
+  },
+  toolbar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
   },
 })

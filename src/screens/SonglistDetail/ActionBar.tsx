@@ -13,7 +13,7 @@ import { useI18n } from '@/lang'
 import { useListInfo } from './state'
 // import { NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
 
-export default memo(() => {
+export default memo(({ onSelectMode }: { onSelectMode: () => void }) => {
   const theme = useTheme()
   const t = useI18n()
   const info = useListInfo()
@@ -40,6 +40,9 @@ export default memo(() => {
       <Button onPress={handlePlayAll} style={styles.controlBtn}>
         <Text style={{ ...styles.controlBtnText, color: theme['c-button-font'] }}>{t('play_all')}</Text>
       </Button>
+      <Button onPress={onSelectMode} style={styles.controlBtn} accessibilityLabel={t('list_select_mode')}>
+        <Text style={{ ...styles.controlBtnText, color: theme['c-button-font'] }}>{t('list_select_mode')}</Text>
+      </Button>
       <Button onPress={back} style={styles.controlBtn}>
         <Text style={{ ...styles.controlBtnText, color: theme['c-button-font'] }}>{t('back')}</Text>
       </Button>
@@ -57,7 +60,8 @@ const styles = createStyle({
   controlBtn: {
     flexGrow: 1,
     flexShrink: 1,
-    width: '33%',
+    minHeight: 44,
+    justifyContent: 'center',
     paddingTop: 12,
     paddingBottom: 12,
     paddingLeft: 10,

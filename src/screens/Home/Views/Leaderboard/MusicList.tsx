@@ -12,12 +12,16 @@ import { handlePlay } from './listAction'
 
 export interface MusicListType {
   loadList: (source: LX.OnlineSource, listId: string) => void
+  enterMultiSelect: () => void
 }
 
 export default forwardRef<MusicListType, {}>((props, ref) => {
   const listRef = useRef<OnlineListType>(null)
   const isUnmountedRef = useRef(false)
   useImperativeHandle(ref, () => ({
+    enterMultiSelect() {
+      listRef.current?.enterMultiSelect()
+    },
     async loadList(source, id) {
       const listDetailInfo = boardState.listDetailInfo
       listRef.current?.setList([])

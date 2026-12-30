@@ -132,7 +132,12 @@ export default () => {
       style={{ elevation: 1 }}
     >
       <View style={styles.container}>
-        <HeaderBar ref={headerBarRef} onShowBound={onShowBound} onSourceChange={onSourceChange} />
+        <HeaderBar
+          ref={headerBarRef}
+          onShowBound={onShowBound}
+          onSourceChange={onSourceChange}
+          onSelectMode={() => { musicListRef.current?.enterMultiSelect() }}
+        />
         <MusicList ref={musicListRef} />
       </View>
     </DrawerLayoutFixed>

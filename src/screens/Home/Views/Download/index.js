@@ -75,7 +75,7 @@ const DownloadRow = memo(({ item, error, onPlay, onShowMenu }) => {
           : null}
         {item.removable
           ? <MoreButton
-              label={t('download_more_actions')}
+              label={t('more_actions')}
               variant="filled"
               testID={`download-more-${item.key}`}
               onShowMenu={position => { onShowMenu(item, position) }}
