@@ -7,6 +7,7 @@ import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
+import { Touch } from '@/theme/tokens'
 
 
 interface ListProps {
@@ -87,10 +88,10 @@ const styles = createStyle({
   },
   button: {
     textAlign: 'center',
-    paddingLeft: 10,
-    paddingRight: 10,
-    paddingTop: 5,
-    paddingBottom: 5,
+    minHeight: Touch.minTarget,
+    justifyContent: 'center',
+    paddingLeft: 12,
+    paddingRight: 12,
     borderRadius: 4,
     marginRight: 10,
     marginTop: 8,

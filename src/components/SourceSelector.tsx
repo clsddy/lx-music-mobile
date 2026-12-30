@@ -58,6 +58,7 @@ const Component = <S extends Sources>({ fontSize = 15, center, onSourceChange }:
       onPress={handleChangeSource}
       fontSize={fontSize}
       activeId={source}
+      accessibilityLabel={t('source_selector_label')}
     >
       <View style={styles.sourceMenu}>
         <Text style={{ textAlign: center ? 'center' : 'left' }} numberOfLines={1} size={fontSize}>{t(`source_${sourceNameType}_${source}`)}</Text>

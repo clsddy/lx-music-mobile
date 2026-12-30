@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useMemo, forwardRef, useImperativeHandle } from 'react'
-import { Animated, View, TouchableOpacity } from 'react-native'
+import { Animated, View } from 'react-native'
 
 import Text from '@/components/common/Text'
 import Button from '@/components/common/Button'
@@ -116,19 +116,27 @@ export default forwardRef<MultipleModeBarType, MultipleModeBarProps>(({ onSelect
     return (
       <Animated.View style={animaStyle}>
         <View style={styles.switchBtn}>
-          <Button onPress={() => { onSwitchMode('single') }} style={{ ...styles.btn, backgroundColor: selectMode == 'single' ? theme['c-button-background'] : 'rgba(0,0,0,0)' }}>
+          <Button
+            accessibilityState={{ selected: selectMode == 'single' }}
+            onPress={() => { onSwitchMode('single') }}
+            style={{ ...styles.btn, backgroundColor: selectMode == 'single' ? theme['c-button-background'] : 'transparent' }}
+          >
             <Text color={theme['c-button-font']}>{global.i18n.t('list_select_single')}</Text>
           </Button>
-          <Button onPress={() => { onSwitchMode('range') }} style={{ ...styles.btn, backgroundColor: selectMode == 'range' ? theme['c-button-background'] : 'rgba(0,0,0,0)' }}>
+          <Button
+            accessibilityState={{ selected: selectMode == 'range' }}
+            onPress={() => { onSwitchMode('range') }}
+            style={{ ...styles.btn, backgroundColor: selectMode == 'range' ? theme['c-button-background'] : 'transparent' }}
+          >
             <Text color={theme['c-button-font']}>{global.i18n.t('list_select_range')}</Text>
           </Button>
         </View>
-        <TouchableOpacity onPress={handleSelectAll} style={styles.btn}>
+        <Button onPress={handleSelectAll} style={styles.btn}>
           <Text color={theme['c-button-font']}>{global.i18n.t(isSelectAll ? 'list_select_unall' : 'list_select_all')}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onExitSelectMode} style={styles.btn}>
+        </Button>
+        <Button onPress={onExitSelectMode} style={styles.btn}>
           <Text color={theme['c-button-font']}>{global.i18n.t('list_select_cancel')}</Text>
-        </TouchableOpacity>
+        </Button>
       </Animated.View>
     )
   }, [animaStyle, selectMode, theme, handleSelectAll, isSelectAll, onExitSelectMode, onSwitchMode])
@@ -153,6 +161,7 @@ const styles = createStyle({
   },
   btn: {
     // flex: 1,
+    minHeight: 40,
     paddingLeft: 18,
     paddingRight: 18,
     alignItems: 'center',

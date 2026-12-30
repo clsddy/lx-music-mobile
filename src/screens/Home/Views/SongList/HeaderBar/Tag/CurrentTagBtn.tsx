@@ -25,7 +25,11 @@ export default forwardRef<CurrentTagBtnType, CurrentTagBtnProps>(({ onShowList }
   }))
 
   return (
-    <Button style={styles.btn} onPress={onShowList}>
+    <Button
+      style={styles.btn}
+      accessibilityLabel={name || t('songlist_tag_default')}
+      onPress={onShowList}
+    >
       <Text style={styles.sourceMenu}>{name}</Text>
     </Button>
   )

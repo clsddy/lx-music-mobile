@@ -119,8 +119,15 @@ const UtilityItem = ({ id, icon, onPress }: {
   onPress: (id: UtilityIdType) => void
 }) => {
   const theme = useTheme()
+  const t = useI18n()
   return (
-    <TouchableOpacity style={styles.menuItem} onPress={() => { onPress(id) }}>
+    <TouchableOpacity
+      style={styles.menuItem}
+      accessibilityRole="button"
+      accessibilityLabel={t(id)}
+      testID={`home-aside-${id}`}
+      onPress={() => { onPress(id) }}
+    >
       <View style={styles.iconContent}>
         <Icon name={icon} size={20} color={theme['c-font-label']} />
       </View>

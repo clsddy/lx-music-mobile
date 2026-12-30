@@ -8,6 +8,7 @@ import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { clearHistoryList, getSearchHistory, removeHistoryWord } from '@/core/search/search'
+import { Touch } from '@/theme/tokens'
 
 
 export type List = NonNullable<InitState['sourceList'][keyof InitState['sourceList']]>
@@ -127,10 +128,9 @@ const styles = createStyle({
     marginTop: 8,
   },
   chipSearch: {
+    minHeight: Touch.minTarget,
     paddingLeft: 10,
     paddingRight: 2,
-    paddingTop: 5,
-    paddingBottom: 5,
     justifyContent: 'center',
   },
 })

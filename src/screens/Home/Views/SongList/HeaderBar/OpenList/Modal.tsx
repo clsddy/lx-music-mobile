@@ -117,7 +117,7 @@ const styles = createStyle({
   },
   col: {
     flexDirection: 'row',
-    height: 38,
+    height: 44,
   },
   // selector: {
   //   borderTopLeftRadius: 4,

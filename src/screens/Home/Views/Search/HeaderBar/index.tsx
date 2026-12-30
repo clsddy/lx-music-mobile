@@ -82,7 +82,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSourceChange, onTi
 const styles = createStyle({
   searchBar: {
     flexDirection: 'row',
-    height: 38,
+    height: 44,
     zIndex: 2,
     paddingRight: 10,
     borderBottomWidth: BorderWidths.normal,

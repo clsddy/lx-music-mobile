@@ -10,6 +10,8 @@ import { useI18n } from '@/lang'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
 import Text from '@/components/common/Text'
+import Button from '@/components/common/Button'
+import ListState from '@/components/common/ListState'
 
 type FlatListType = FlatListProps<ListInfoItem>
 
@@ -50,7 +52,7 @@ export default forwardRef<ListType, ListProps>(({ onRefresh, onLoadMore, onOpenD
   }))
 
   const handleLoadMore = () => {
-    if (status != 'idle') return
+    if (status != 'idle' && status != 'error') return
     onLoadMore()
   }
 
@@ -74,7 +76,14 @@ export default forwardRef<ListType, ListProps>(({ onRefresh, onLoadMore, onOpenD
       refreshing={status == 'refreshing'}
       onRefresh={onRefresh} />
   ), [status, onRefresh, theme])
+  const emptyComponent = useMemo(() => {
+    if (currentList.length) return null
+    if (status == 'loading' || status == 'refreshing') return <ListState kind="loading" />
+    if (status == 'error') return <ListState kind="error" onRetry={onLoadMore} />
+    return <ListState kind="empty" />
+  }, [currentList.length, status, onLoadMore])
   const footerComponent = useMemo(() => {
+    if (!currentList.length) return null
     let label: FooterLabel
     switch (status) {
       case 'refreshing': return null
@@ -96,7 +105,7 @@ export default forwardRef<ListType, ListProps>(({ onRefresh, onLoadMore, onOpenD
         <Footer label={label} onLoadMore={onLoadMore} />
       </View>
     )
-  }, [onLoadMore, status])
+  }, [currentList.length, onLoadMore, status])
 
 
   // const itemWidth = useMemo(() => {
@@ -169,6 +178,7 @@ export default forwardRef<ListType, ListProps>(({ onRefresh, onLoadMore, onOpenD
                 onEndReachedThreshold={0.6}
                 onEndReached={handleLoadMore}
                 refreshControl={refreshControl}
+                ListEmptyComponent={emptyComponent}
                 ListFooterComponent={footerComponent}
               />
             )
@@ -191,9 +201,9 @@ const Footer = ({ label, onLoadMore }: {
   return (
     label
       ? (
-          <View>
-            <Text onPress={handlePress} style={styles.footer} color={theme['c-font-label']}>{t(label)}</Text>
-          </View>
+          <Button style={styles.footer} onPress={handlePress}>
+            <Text style={styles.footerText} color={theme['c-font-label']}>{t(label)}</Text>
+          </Button>
         )
       : null
   )
@@ -211,7 +221,12 @@ const styles = createStyle({
     paddingRight: 10,
   },
   footer: {
-    textAlign: 'center',
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 10,
+  },
+  footerText: {
+    textAlign: 'center',
   },
 })

@@ -11,6 +11,8 @@ import settingState from '@/store/setting/state'
 import { MULTI_SELECT_BAR_HEIGHT } from './MultipleModeBar'
 import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
+import Button from '@/components/common/Button'
+import ListState from '@/components/common/ListState'
 import { handlePlay } from './listAction'
 import { useSettingValue } from '@/store/setting/hook'
 
@@ -56,7 +58,6 @@ const List = forwardRef<ListType, ListProps>(({
   checkHomePagerIdle,
   rowType,
 }, ref) => {
-  // const t = useI18n()
   const theme = useTheme()
   const flatListRef = useRef<FlatList>(null)
   const [currentList, setList] = useState<LX.Music.MusicInfoOnline[]>([])
@@ -175,7 +176,7 @@ const List = forwardRef<ListType, ListProps>(({
   }
 
   const handleLoadMore = () => {
-    if (status != 'idle') return
+    if (status != 'idle' && status != 'error') return
     onLoadMore()
   }
 
@@ -205,7 +206,14 @@ const List = forwardRef<ListType, ListProps>(({
       refreshing={status == 'refreshing'}
       onRefresh={onRefresh} />
   ), [status, onRefresh, theme])
+  const emptyComponent = useMemo(() => {
+    if (currentList.length) return null
+    if (status == 'loading' || status == 'refreshing') return <ListState kind="loading" />
+    if (status == 'error') return <ListState kind="error" onRetry={onLoadMore} />
+    return <ListState kind="empty" />
+  }, [currentList.length, status, onLoadMore])
   const footerComponent = useMemo(() => {
+    if (!currentList.length) return null
     let label: FooterLabel
     switch (status) {
       case 'refreshing': return null
@@ -227,7 +235,7 @@ const List = forwardRef<ListType, ListProps>(({
         <Footer label={label} onLoadMore={onLoadMore} />
       </View>
     )
-  }, [onLoadMore, status, visibleMultiSelect])
+  }, [currentList.length, onLoadMore, status, visibleMultiSelect])
 
   return (
     <FlatList
@@ -250,6 +258,7 @@ const List = forwardRef<ListType, ListProps>(({
       onEndReached={handleLoadMore}
       progressViewOffset={progressViewOffset}
       ListHeaderComponent={ListHeaderComponent}
+      ListEmptyComponent={emptyComponent}
       refreshControl={refreshControl}
       ListFooterComponent={footerComponent}
     />
@@ -270,9 +279,9 @@ const Footer = ({ label, onLoadMore }: {
   return (
     label
       ? (
-          <View>
-            <Text onPress={handlePress} style={styles.footer} color={theme['c-font-label']}>{t(label)}</Text>
-          </View>
+          <Button style={styles.footer} onPress={handlePress}>
+            <Text style={styles.footerText} color={theme['c-font-label']}>{t(label)}</Text>
+          </Button>
         )
       : null
   )
@@ -287,8 +296,13 @@ const styles = createStyle({
     flexShrink: 1,
   },
   footer: {
-    textAlign: 'center',
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 10,
+  },
+  footerText: {
+    textAlign: 'center',
   },
 })
 
