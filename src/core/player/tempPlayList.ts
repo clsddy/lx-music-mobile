@@ -7,9 +7,9 @@ import { playNext } from './player'
  * 添加歌曲到稍后播放列表
  * @param list 歌曲列表
  */
-export const addTempPlayList = (list: LX.Player.TempPlayListItem[]) => {
+export const addTempPlayList = (list: LX.Player.TempPlayListItem[], autoPlay = true) => {
   playerActions.addTempPlayList(list)
-  if (!playerState.playMusicInfo.musicInfo) void playNext()
+  if (autoPlay && !playerState.playMusicInfo.musicInfo) void playNext()
 }
 /**
  * 从稍后播放列表移除歌曲
