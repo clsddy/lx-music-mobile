@@ -7,12 +7,11 @@ import { scaleSizeH } from '@/utils/pixelRatio'
 import { useTheme } from '@/store/theme/hook'
 import { type DuplicateMusicItem, filterDuplicateMusic } from './utils'
 import { getListMusics, removeListMusics } from '@/core/list'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import { useUnmounted } from '@/utils/hooks'
 import { playList } from '@/core/player/player'
 import { useI18n } from '@/lang'
 import { handleRemove } from '../MusicList/listAction'
-import Button from '@/components/common/Button'
 
 type FlatListProps = _FlatListProps<DuplicateMusicItem>
 const ITEM_HEIGHT = scaleSizeH(56)
@@ -47,6 +46,7 @@ const ListItem = memo(({ info, index, onRemove, onPlay, selectedList, onPress }:
   onPress: (info: DuplicateMusicItem) => void
 }) => {
   const theme = useTheme()
+  const t = useI18n()
   const isSelected = selectedList.includes(info)
 
   return (
@@ -72,12 +72,20 @@ const ListItem = memo(({ info, index, onRemove, onPlay, selectedList, onPress }:
         <Text style={styles.listItemLabelText} size={13} color={theme['c-300']}>{info.musicInfo.interval}</Text>
       </View>
       <View style={styles.listItemBtns}>
-        <Button style={styles.listItemBtn} onPress={() => { onPlay(info) }}>
-          <Icon name="play-outline" style={{ color: theme['c-button-font'] }} size={18} />
-        </Button>
-        <Button style={styles.listItemBtn} onPress={() => { onRemove(index) }}>
-          <Icon name="remove" style={{ color: theme['c-button-font'] }} size={18} />
-        </Button>
+        <IconButton
+          name="play-outline"
+          label={t('play_named', { name: info.musicInfo.name })}
+          color={theme['c-button-font']}
+          size={18}
+          onPress={() => { onPlay(info) }}
+        />
+        <IconButton
+          name="remove"
+          label={t('remove_named', { name: info.musicInfo.name })}
+          color={theme['c-button-font']}
+          size={18}
+          onPress={() => { onRemove(index) }}
+        />
       </View>
     </View>
   )
@@ -315,9 +323,6 @@ const styles = createStyle({
     flexDirection: 'row',
     gap: 5,
     paddingHorizontal: 8,
-  },
-  listItemBtn: {
-    padding: 8,
   },
   noitem: {
     paddingVertical: 35,

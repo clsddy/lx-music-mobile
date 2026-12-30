@@ -1,13 +1,15 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
-import { View, TouchableOpacity } from 'react-native'
+import { View } from 'react-native'
 
 import Modal, { type ModalType } from './Modal'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import { useKeyboard } from '@/utils/hooks'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import Text from './Text'
 import { useStatusbarHeight } from '@/store/common/hook'
+import { useI18n } from '@/lang'
+import { Touch } from '@/theme/tokens'
 
 const styles = createStyle({
   centeredView: {
@@ -28,7 +30,6 @@ const styles = createStyle({
   },
   title: {
     paddingLeft: 10,
-    paddingRight: 25,
     paddingTop: 10,
     paddingBottom: 10,
     // lineHeight: 20,
@@ -36,14 +37,7 @@ const styles = createStyle({
   closeBtn: {
     position: 'absolute',
     right: 0,
-    // borderTopRightRadius: 8,
-    flexGrow: 0,
-    flexShrink: 0,
-    height: 30,
-    width: 30,
-    justifyContent: 'center',
-    alignItems: 'center',
-    // backgroundColor: '#eee',
+    top: 0,
   },
 })
 
@@ -71,6 +65,7 @@ export default forwardRef<PopupType, PopupProps>(({
   children,
 }: PopupProps, ref) => {
   const theme = useTheme()
+  const t = useI18n()
   const { keyboardShown, keyboardHeight } = useKeyboard()
   const statusBarHeight = useStatusbarHeight()
 
@@ -83,10 +78,15 @@ export default forwardRef<PopupType, PopupProps>(({
   }))
 
   const closeBtnComponent = useMemo(() => closeBtn
-    ? <TouchableOpacity style={styles.closeBtn} onPress={() => modalRef.current?.setVisible(false)}>
-        <Icon name="close" style={{ color: theme['c-font-label'] }} size={12} />
-      </TouchableOpacity>
-    : null, [closeBtn, theme])
+    ? <IconButton
+        name="close"
+        label={t('close')}
+        color={theme['c-font-label']}
+        size={14}
+        style={styles.closeBtn}
+        onPress={() => modalRef.current?.setVisible(false)}
+      />
+    : null, [closeBtn, theme, t])
 
   const [centeredViewStyle, modalViewStyle] = useMemo(() => {
     switch (position) {
@@ -172,8 +172,8 @@ export default forwardRef<PopupType, PopupProps>(({
     <Modal onHide={onHide} keyHide={keyHide} bgHide={bgHide} bgColor="rgba(50,50,50,.2)" ref={modalRef}>
       <View style={{ ...styles.centeredView, ...centeredViewStyle, paddingBottom: keyboardShown ? keyboardHeight : 0 }}>
         <View style={{ ...styles.modalView, ...modalViewStyle, backgroundColor: theme['c-content-background'] }} onStartShouldSetResponder={() => true}>
-          <View style={styles.header}>
-            <Text size={13} style={styles.title} numberOfLines={1}>{title}</Text>
+          <View style={[styles.header, { minHeight: Touch.minTarget }]}>
+            <Text size={13} style={[styles.title, { paddingRight: Touch.minTarget + 8 }]} numberOfLines={1}>{title}</Text>
             {closeBtnComponent}
           </View>
           {children}

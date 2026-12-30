@@ -1,12 +1,14 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
-import { type NativeScrollEvent, type NativeSyntheticEvent, View, TouchableOpacity, Animated } from 'react-native'
+import { type NativeScrollEvent, type NativeSyntheticEvent, View, Animated } from 'react-native'
 import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
 import { type Lines } from 'lrc-file-parser'
 import { useTheme } from '@/store/theme/hook'
 import { BorderWidths } from '@/theme'
 import { formatPlayTime2 } from '@/utils'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
+import { useI18n } from '@/lang'
+import { Touch } from '@/theme/tokens'
 
 
 export interface PlayLineType {
@@ -24,6 +26,7 @@ const ANIMATION_DURATION = 300
 
 export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine }, ref) => {
   const theme = useTheme()
+  const t = useI18n()
   const [scrollInfo, setScrollInfo] = useState<NativeSyntheticEvent<NativeScrollEvent>['nativeEvent'] | null>(null)
   const [listLayoutInfo, setListLayoutInfo] = useState<{ spaceHeight: number, lineHeights: number[] }>({ spaceHeight: 0, lineHeights: [] })
   const [lyricLines, setLyricLines] = useState<Lines>([])
@@ -81,13 +84,30 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine }, ref) => 
   const time = lyricLines[targetLineNum]?.time ?? 0
   const timeLabel = formatPlayTime2(time / 1000)
   return (
-    <Animated.View style={{ ...styles.playLine, opacity: opsAnim }}>
-      <Text style={styles.label} color={theme['c-primary-font']} size={13}>{timeLabel}</Text>
-      <View style={styles.lineContent}>
-        <View style={{ ...styles.line, borderBottomColor: theme['c-primary-alpha-700'] }} />
-        <TouchableOpacity style={styles.button} onPress={handlePlayLine}>
-          <Icon name="play" color={theme['c-button-font']} size={18} />
-        </TouchableOpacity>
+    <Animated.View
+      pointerEvents="box-none"
+      style={{
+        ...styles.playLine,
+        opacity: opsAnim,
+        height: Touch.minTarget,
+        marginTop: -Touch.minTarget / 2,
+      }}
+    >
+      <Text
+        style={{ ...styles.label, bottom: Touch.minTarget / 2 + 4 }}
+        color={theme['c-primary-font']}
+        size={13}
+      >{timeLabel}</Text>
+      <View pointerEvents="box-none" style={styles.lineContent}>
+        <View pointerEvents="none" style={{ ...styles.line, borderBottomColor: theme['c-primary-alpha-700'] }} />
+        <IconButton
+          name="play"
+          label={t('play_lyric_line')}
+          color={theme['c-button-font']}
+          size={18}
+          style={styles.button}
+          onPress={handlePlayLine}
+        />
       </View>
     </Animated.View>
   )
@@ -99,25 +119,20 @@ const styles = createStyle({
     width: '100%',
     top: '40%',
     left: 0,
-    height: 2,
-    // paddingTop: 5,
-    // paddingBottom: 5,
-    // backgroundColor: 'rgba(0,0,0,0.1)',
   },
   label: {
     position: 'absolute',
     right: 45,
-    bottom: 3,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
   },
   lineContent: {
-    // backgroundColor: 'rgba(0,0,0,0.1)',
     position: 'absolute',
+    left: 0,
+    top: 0,
     width: '100%',
-    height: 20,
-    top: -10,
+    height: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -130,7 +145,5 @@ const styles = createStyle({
   },
   button: {
     flex: 0,
-    paddingLeft: 5,
-    paddingRight: 15,
   },
 })

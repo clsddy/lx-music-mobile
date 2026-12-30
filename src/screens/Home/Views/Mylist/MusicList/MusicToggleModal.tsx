@@ -5,7 +5,7 @@ import Dialog, { type DialogType } from '@/components/common/Dialog'
 import { FlatList, ScrollView, TouchableOpacity, View, type FlatListProps as _FlatListProps } from 'react-native'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import { useTheme } from '@/store/theme/hook'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import { useHorizontalMode, useUnmounted } from '@/utils/hooks'
 import { useI18n } from '@/lang'
 import Button from '@/components/common/Button'
@@ -78,6 +78,7 @@ const ListItem = memo(({ info, onPlay, onOpenDetail }: {
   onOpenDetail: (info: LX.Music.MusicInfoOnline) => void
 }) => {
   const theme = useTheme()
+  const t = useI18n()
 
   return (
     <View style={{ ...styles.listItem, height: ITEM_HEIGHT }} onStartShouldSetResponder={() => true}>
@@ -102,12 +103,20 @@ const ListItem = memo(({ info, onPlay, onOpenDetail }: {
         <Text style={styles.listItemLabelText} size={13} color={theme['c-300']}>{info.interval}</Text>
       </View>
       <View style={styles.listItemBtns}>
-        <Button style={styles.listItemBtn} onPress={() => { onOpenDetail(info) }}>
-          <Icon name="share" style={{ color: theme['c-button-font'] }} size={18} />
-        </Button>
-        <Button style={styles.listItemBtn} onPress={() => { onPlay(info) }}>
-          <Icon name="play" style={{ color: theme['c-button-font'] }} size={18} />
-        </Button>
+        <IconButton
+          name="share"
+          label={t('music_source_detail_named', { name: info.name })}
+          color={theme['c-button-font']}
+          size={18}
+          onPress={() => { onOpenDetail(info) }}
+        />
+        <IconButton
+          name="play"
+          label={t('play_named', { name: info.name })}
+          color={theme['c-button-font']}
+          size={18}
+          onPress={() => { onPlay(info) }}
+        />
       </View>
     </View>
   )
@@ -475,9 +484,6 @@ const styles = createStyle({
     flexDirection: 'row',
     gap: 5,
     paddingHorizontal: 8,
-  },
-  listItemBtn: {
-    padding: 8,
   },
 
   detailContainer: {
