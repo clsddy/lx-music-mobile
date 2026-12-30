@@ -149,3 +149,18 @@ test('player controls are labelled buttons', () => {
     assert.match(source, /accessibilityLabel=\{t\('play_next'\)\}/)
   }
 })
+
+test('discover navigation uses one segmented header and no stacked titles', () => {
+  const discover = read('src/screens/Home/Views/Discover/index.tsx')
+  assert.doesNotMatch(discover, /DiscoverTab\b/)
+  assert.doesNotMatch(discover, /styles\.tabs/)
+  const verticalHeader = read('src/screens/Home/Vertical/Header.tsx')
+  const horizontalHeader = read('src/screens/Home/Horizontal/Header.tsx')
+  for (const header of [verticalHeader, horizontalHeader]) {
+    assert.match(header, /DiscoverTabs/)
+    assert.match(header, /isDiscoverNavId/)
+    assert.doesNotMatch(header, /SearchTypeSelector/)
+  }
+  assert.match(read('src/screens/Home/Views/Search/index.tsx'), /<SearchTypeSelector \/>/)
+  assert.match(read('src/components/common/SegmentedTabs.tsx'), /minHeight:\s*Touch\.minTarget/)
+})

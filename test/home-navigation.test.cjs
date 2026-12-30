@@ -125,7 +125,11 @@ test('home shell and settings use the layered navigation instead of the legacy d
 
   const discover = fs.readFileSync(path.join(root, 'src/screens/Home/Views/Discover/index.tsx'), 'utf8')
   assert.match(discover, /DISCOVER_NAV_IDS\.map/)
-  assert.match(discover, /testID=\{`discover-tab-\$\{id\}`\}/)
+  const discoverTabs = fs.readFileSync(path.join(root, 'src/screens/Home/Views/Discover/DiscoverTabs.tsx'), 'utf8')
+  assert.match(discoverTabs, /DISCOVER_NAV_IDS\.map/)
+  assert.match(discoverTabs, /testIDPrefix="discover-tab"/)
+  const segmentedTabs = fs.readFileSync(path.join(root, 'src/components/common/SegmentedTabs.tsx'), 'utf8')
+  assert.match(segmentedTabs, /testID=\{testIDPrefix \? `\$\{testIDPrefix\}-\$\{item\.id\}` : undefined\}/)
 
   const verticalSettings = fs.readFileSync(path.join(root, 'src/screens/Home/Views/Setting/Vertical/Main.tsx'), 'utf8')
   assert.match(verticalSettings, /SETTING_GROUPS\.map/)
