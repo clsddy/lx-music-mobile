@@ -14,6 +14,7 @@ import CommentBtn from './CommentBtn'
 import Btn from './Btn'
 import SettingPopup, { type SettingPopupType } from '../../components/SettingPopup'
 import DesktopLyricBtn from './DesktopLyricBtn'
+import { useI18n } from '@/lang'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
@@ -32,6 +33,7 @@ const Title = () => {
 
 export default memo(() => {
   const popupRef = useRef<SettingPopupType>(null)
+  const t = useI18n()
 
   const back = () => {
     void pop(commonState.componentIds.playDetail!)
@@ -39,17 +41,27 @@ export default memo(() => {
   const showSetting = () => {
     popupRef.current?.show()
   }
+  const locateInList = () => {
+    global.app_event.jumpListPosition()
+    void pop(commonState.componentIds.playDetail!)
+  }
 
   return (
     <View style={{ height: HEADER_HEIGHT }} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_header}>
       <View style={styles.container}>
-        <TouchableOpacity onPress={back} style={{ ...styles.button, width: HEADER_HEIGHT }}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={t('back')}
+          onPress={back}
+          style={{ ...styles.button, width: HEADER_HEIGHT }}
+        >
           <Icon name="chevron-left" size={18} />
         </TouchableOpacity>
         <Title />
         <DesktopLyricBtn />
         <CommentBtn />
-        <Btn icon="slider" onPress={showSetting} />
+        <Btn icon="list-order" label={t('player_locate_in_list')} onPress={locateInList} />
+        <Btn icon="slider" label={t('play_detail_setting_title')} onPress={showSetting} />
       </View>
       <SettingPopup ref={popupRef} position="left" direction="horizontal" />
     </View>
