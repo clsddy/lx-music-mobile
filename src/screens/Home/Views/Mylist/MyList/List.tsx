@@ -13,10 +13,13 @@ import Text from '@/components/common/Text'
 import { type Position } from './ListMenu'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import Loading from '@/components/common/Loading'
+import MoreButton from '@/components/common/MoreButton'
+import { useI18n } from '@/lang'
+import { Touch } from '@/theme/tokens'
 
 type FlatListType = FlatListProps<LX.List.MyListInfo>
 
-const ITEM_HEIGHT = scaleSizeH(40)
+const ITEM_HEIGHT = Math.max(scaleSizeH(40), Touch.minTarget)
 
 const ListItem = memo(({ item, index, activeId, onPress, onShowMenu }: {
   onPress: (item: LX.List.MyListInfo) => void
@@ -26,19 +29,10 @@ const ListItem = memo(({ item, index, activeId, onPress, onShowMenu }: {
   onShowMenu: (item: LX.List.MyListInfo, index: number, position: { x: number, y: number, w: number, h: number }) => void
 }) => {
   const theme = useTheme()
-  const moreButtonRef = useRef<TouchableOpacity>(null)
+  const t = useI18n()
   const fetching = useListFetching(item.id)
 
   const active = activeId == item.id
-
-  const handleShowMenu = () => {
-    if (moreButtonRef.current?.measure) {
-      moreButtonRef.current.measure((fx, fy, width, height, px, py) => {
-        // console.log(fx, fy, width, height, px, py)
-        onShowMenu(item, index, { x: Math.ceil(px), y: Math.ceil(py), w: Math.ceil(width), h: Math.ceil(height) })
-      })
-    }
-  }
 
   const handlePress = () => {
     onPress(item)
@@ -52,12 +46,21 @@ const ListItem = memo(({ item, index, activeId, onPress, onShowMenu }: {
           : null
       }
       { fetching ? <Loading color={active ? theme['c-primary-font'] : theme['c-font']} style={styles.loading} /> : null }
-      <TouchableOpacity style={styles.listName} onPress={handlePress}>
+      <TouchableOpacity
+        style={styles.listName}
+        accessibilityRole="button"
+        accessibilityLabel={item.name}
+        onPress={handlePress}
+      >
         <Text numberOfLines={1} color={active ? theme['c-primary-font'] : theme['c-font']}>{item.name}</Text>
       </TouchableOpacity>
-      <TouchableOpacity onPress={handleShowMenu} ref={moreButtonRef} style={styles.listMoreBtn}>
-        <Icon name="dots-vertical" color={theme['c-350']} size={12} />
-      </TouchableOpacity>
+      <MoreButton
+        label={t('list_more_actions', { name: item.name })}
+        testID={`mylist-more-${item.id}`}
+        size={14}
+        color={theme['c-350']}
+        onShowMenu={position => { onShowMenu(item, index, position) }}
+      />
     </View>
   )
 }, (prevProps, nextProps) => {
@@ -176,15 +179,5 @@ const styles = createStyle({
   //   // height: 46,
   //   fontSize: 14,
   // },
-  listMoreBtn: {
-    height: '100%',
-    width: 36,
-    // height: 46,
-    // paddingTop: 12,
-    // paddingBottom: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    // backgroundColor: 'rgba(0,0,0,0.1)',
-  },
 })
 

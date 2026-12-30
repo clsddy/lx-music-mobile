@@ -111,6 +111,7 @@ test('list rows expose visible more menus instead of long-press-only actions', (
   for (const file of [
     'src/components/OnlineList/ListItem.tsx',
     'src/screens/Home/Views/Mylist/MusicList/ListItem.tsx',
+    'src/screens/Home/Views/Mylist/MyList/List.tsx',
     'src/screens/Home/Views/Leaderboard/BoardsList/ListItem.tsx',
   ]) {
     const source = read(file)
@@ -403,4 +404,94 @@ test('Icon is imported as a named export everywhere', () => {
     assert.doesNotMatch(source, /import Icon from '@\/components\/common\/Icon'/)
   }
   assert.match(read('src/screens/Home/Views/Download/index.js'), /import \{ Icon \} from '@\/components\/common\/Icon'/)
+})
+
+test('main-path icon actions are labelled 44dp controls', () => {
+  const iconFiles = [
+    'src/screens/Home/Views/Mylist/MyList/List.tsx',
+    'src/screens/Home/Views/Mylist/MyList/DuplicateMusic.tsx',
+    'src/screens/Home/Views/Mylist/MusicList/MusicToggleModal.tsx',
+    'src/components/common/Popup.tsx',
+    'src/screens/PlayDetail/components/PlayLine.tsx',
+    'src/components/common/ChoosePath/components/Header.tsx',
+    'src/components/common/ChoosePath/components/OpenStorageModal.tsx',
+  ]
+  for (const file of iconFiles) {
+    const source = read(file)
+    assert.doesNotMatch(
+      source,
+      /<(?:Button|TouchableOpacity)\b[^>]*>\s*<Icon\b/,
+      `${file} still renders an unlabeled icon-only Button/TouchableOpacity`,
+    )
+  }
+  const list = read('src/screens/Home/Views/Mylist/MyList/List.tsx')
+  assert.match(list, /MoreButton/)
+  assert.match(list, /label=\{t\('list_more_actions', \{ name: item\.name \}\)\}/)
+  assert.match(list, /ITEM_HEIGHT = Math\.max\(scaleSizeH\(40\), Touch\.minTarget\)/)
+
+  const duplicate = read('src/screens/Home/Views/Mylist/MyList/DuplicateMusic.tsx')
+  assert.match(duplicate, /label=\{t\('play_named', \{ name: info\.musicInfo\.name \}\)\}/)
+  assert.match(duplicate, /label=\{t\('remove_named', \{ name: info\.musicInfo\.name \}\)\}/)
+  assert.doesNotMatch(duplicate, /<Icon\b/)
+
+  const toggle = read('src/screens/Home/Views/Mylist/MusicList/MusicToggleModal.tsx')
+  assert.match(toggle, /label=\{t\('music_source_detail_named', \{ name: info\.name \}\)\}/)
+  assert.match(toggle, /label=\{t\('play_named', \{ name: info\.name \}\)\}/)
+  assert.doesNotMatch(toggle, /<Icon\b/)
+
+  const popup = read('src/components/common/Popup.tsx')
+  assert.match(popup, /IconButton/)
+  assert.match(popup, /name="close"/)
+  assert.match(popup, /label=\{t\('close'\)\}/)
+  assert.doesNotMatch(popup, /<TouchableOpacity/)
+
+  const playLine = read('src/screens/PlayDetail/components/PlayLine.tsx')
+  assert.match(playLine, /IconButton/)
+  assert.match(playLine, /label=\{t\('play_lyric_line'\)\}/)
+  assert.match(playLine, /height: Touch\.minTarget/)
+  assert.match(playLine, /marginTop: -Touch\.minTarget \/ 2/)
+  assert.doesNotMatch(playLine, /<TouchableOpacity/)
+
+  const chooseHeader = read('src/components/common/ChoosePath/components/Header.tsx')
+  assert.match(chooseHeader, /label=\{t\('choose_path_open_storage'\)\}/)
+  assert.match(chooseHeader, /label=\{t\('create_new_folder'\)\}/)
+  assert.match(chooseHeader, /label=\{t\('refresh_action'\)\}/)
+  assert.match(chooseHeader, /Touch\.minTarget/)
+  assert.doesNotMatch(chooseHeader, /<TouchableOpacity/)
+
+  const openStorage = read('src/components/common/ChoosePath/components/OpenStorageModal.tsx')
+  assert.match(openStorage, /label=\{global\.i18n\.t\('open_storage_remove_managed_folder', \{ path \}\)\}/)
+  assert.doesNotMatch(openStorage, /<Icon\b/)
+
+  const soundEffectPath = 'src/components/player/SoundEffectControl.tsx'
+  if (fs.existsSync(path.join(root, soundEffectPath))) {
+    const soundEffect = read(soundEffectPath)
+    assert.match(soundEffect, /name="help"/)
+    assert.match(soundEffect, /label=\{t\('setting_play_sound_effect_pitch_help'\)\}/)
+    assert.doesNotMatch(soundEffect, /<TouchableOpacity[^>]*onPress=\{onShowTip\}/)
+  }
+
+  const placeholders = {
+    list_more_actions: '{name}',
+    play_named: '{name}',
+    remove_named: '{name}',
+    music_source_detail_named: '{name}',
+    open_storage_remove_managed_folder: '{path}',
+  }
+  const plainKeys = [
+    'play_lyric_line',
+    'choose_path_open_storage',
+    'refresh_action',
+    'setting_play_sound_effect_pitch_help',
+  ]
+  for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
+    const lang = JSON.parse(read(`src/lang/${locale}.json`))
+    for (const [key, placeholder] of Object.entries(placeholders)) {
+      assert.equal(typeof lang[key], 'string', `${locale} missing ${key}`)
+      assert.ok(lang[key].includes(placeholder), `${locale} ${key} must include ${placeholder}`)
+    }
+    for (const key of plainKeys) {
+      assert.ok(typeof lang[key] == 'string' && lang[key].trim().length, `${locale} missing ${key}`)
+    }
+  }
 })

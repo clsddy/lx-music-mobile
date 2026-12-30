@@ -10,7 +10,7 @@ import { getOpenStoragePath, saveOpenStoragePath } from '@/utils/data'
 import Button from '@/components/common/Button'
 import ButtonPrimary from '@/components/common/ButtonPrimary'
 import { useUnmounted } from '@/utils/hooks'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import type { PathItem } from './ListItem'
 const filterFileName = /[\\:*?#"<>|]/
 
@@ -151,9 +151,14 @@ export default forwardRef<OpenDirModalType, { onOpenDir: (dir: string) => Promis
                   <Button style={styles.pathBtn} onPress={() => inputRef.current?.setPath(path)}>
                     <Text size={12}>{path}</Text>
                   </Button>
-                  <Button style={styles.removeBtn} onPress={() => { removeSelectStoragePath(path) }}>
-                    <Icon color={theme['c-font-label']} name="close" size={12} />
-                  </Button>
+                  <IconButton
+                    name="close"
+                    label={global.i18n.t('open_storage_remove_managed_folder', { path })}
+                    color={theme['c-font-label']}
+                    size={12}
+                    style={styles.removeBtn}
+                    onPress={() => { removeSelectStoragePath(path) }}
+                  />
                 </View>
               )
             })
@@ -206,10 +211,6 @@ const styles = createStyle({
   },
   removeBtn: {
     flex: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 15,
   },
   tips: {
     flexDirection: 'column',
