@@ -1,7 +1,7 @@
 import { memo, useRef, useState, useCallback, useImperativeHandle, forwardRef } from 'react'
 import { View, TouchableOpacity, ScrollView } from 'react-native'
 // import { gzip, ungzip } from 'pako'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 
 import Button from '../../components/Button'
 import { getSyncHostHistory, removeSyncHostHistory, setSyncHost } from '@/plugins/sync/data'
@@ -22,6 +22,7 @@ const HistoryListItem = ({ item, index, onRemove, onSelect }: {
   onSelect: (index: number) => void
 }) => {
   const theme = useTheme()
+  const t = useI18n()
   const handleSetHost = () => {
     onSelect(index)
     // setHost({
@@ -39,12 +40,21 @@ const HistoryListItem = ({ item, index, onRemove, onSelect }: {
 
   return (
     <View style={{ ...styles.listItem, borderBottomColor: theme['c-border-background'] }}>
-      <TouchableOpacity style={styles.listName} onPress={handleSetHost}>
+      <TouchableOpacity
+        style={styles.listName}
+        accessibilityRole="button"
+        accessibilityLabel={item}
+        onPress={handleSetHost}
+      >
         <Text numberOfLines={1}>{item}</Text>
       </TouchableOpacity>
-      <TouchableOpacity onPress={handleRemove} style={styles.listBtn}>
-        <Icon name="remove" color={theme['c-font-label']} size={12} />
-      </TouchableOpacity>
+      <IconButton
+        name="remove"
+        label={t('sync_history_remove_named', { name: item })}
+        color={theme['c-font-label']}
+        size={12}
+        onPress={handleRemove}
+      />
     </View>
   )
 }
@@ -172,8 +182,5 @@ const styles = createStyle({
   },
   listName: {
     flex: 1,
-  },
-  listBtn: {
-    padding: 5,
   },
 })

@@ -1,15 +1,15 @@
 import { useImperativeHandle, forwardRef, useMemo, useRef } from 'react'
-import { View, TouchableHighlight } from 'react-native'
+import { View } from 'react-native'
 
 import Modal, { type ModalType } from './Modal'
-import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import { useKeyboard } from '@/utils/hooks'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import Text from './Text'
-import { scaleSizeH } from '@/utils/pixelRatio'
+import { useI18n } from '@/lang'
+import { Touch } from '@/theme/tokens'
 
-const HEADER_HEIGHT = 20
 const styles = createStyle({
   centeredView: {
     flex: 1,
@@ -35,24 +35,18 @@ const styles = createStyle({
     flexGrow: 0,
     flexShrink: 0,
     flexDirection: 'row',
+    alignItems: 'center',
     borderTopLeftRadius: 4,
     borderTopRightRadius: 4,
-    height: HEADER_HEIGHT,
   },
   title: {
     paddingLeft: 5,
-    paddingRight: 25,
-    lineHeight: HEADER_HEIGHT,
   },
   closeBtn: {
     position: 'absolute',
     right: 0,
+    top: 0,
     borderTopRightRadius: 4,
-    flexGrow: 0,
-    flexShrink: 0,
-    height: HEADER_HEIGHT,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
 })
 
@@ -80,6 +74,7 @@ export default forwardRef<DialogType, DialogProps>(({
   height,
 }: DialogProps, ref) => {
   const theme = useTheme()
+  const t = useI18n()
   const { keyboardShown, keyboardHeight } = useKeyboard()
   const modalRef = useRef<ModalType>(null)
 
@@ -91,18 +86,23 @@ export default forwardRef<DialogType, DialogProps>(({
 
   const closeBtnComponent = useMemo(() => {
     return closeBtn
-      ? <TouchableHighlight style={{ ...styles.closeBtn, width: scaleSizeH(HEADER_HEIGHT) }} underlayColor={theme['c-primary-dark-200-alpha-600']} onPress={() => modalRef.current?.setVisible(false)}>
-          <Icon name="close" color={theme['c-primary-dark-500-alpha-500']} size={10} />
-        </TouchableHighlight>
+      ? <IconButton
+          name="close"
+          label={t('close')}
+          size={12}
+          color={theme['c-primary-dark-500-alpha-500']}
+          style={styles.closeBtn}
+          onPress={() => modalRef.current?.setVisible(false)}
+        />
       : null
-  }, [closeBtn, theme])
+  }, [closeBtn, theme, t])
 
   return (
     <Modal onHide={onHide} keyHide={keyHide} bgHide={bgHide} bgColor="rgba(50,50,50,.3)" ref={modalRef}>
       <View style={{ ...styles.centeredView, paddingBottom: keyboardShown ? keyboardHeight : 0 }}>
         <View style={{ ...styles.modalView, height, backgroundColor: theme['c-content-background'] }} onStartShouldSetResponder={() => true}>
-          <View style={{ ...styles.header, backgroundColor: theme['c-primary-light-100-alpha-100'] }}>
-            <Text style={styles.title} size={13} color={theme['c-primary-light-1000']} numberOfLines={1}>{title}</Text>
+          <View style={{ ...styles.header, minHeight: Touch.minTarget, backgroundColor: theme['c-primary-light-100-alpha-100'] }}>
+            <Text style={[styles.title, { paddingRight: Touch.minTarget + 4 }]} size={13} color={theme['c-primary-light-1000']} numberOfLines={1}>{title}</Text>
             {closeBtnComponent}
           </View>
           {children}
