@@ -102,6 +102,7 @@ export const removeDownloadTask = async(taskId: string, removeFile = false) => {
   } else if (removeFile && task.status === 'completed' && task.filePath) {
     await removeMusicDownloadTarget(task.filePath)
   }
+  if (downloadTaskStates.get(taskId) !== task) return
   downloadTaskStates.delete(taskId)
   if (task.jobId !== null && task.status !== 'completed') {
     stopDownload(task.jobId)
