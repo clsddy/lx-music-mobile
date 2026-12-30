@@ -44,7 +44,14 @@ export default forwardRef<SortTabType, SortTabProps>(({ onSortChange }, ref) => 
     <ScrollView ref={scrollViewRef} style={styles.container} keyboardShouldPersistTaps={'always'} horizontal>
       {
         sorts.map(s => (
-          <TouchableOpacity style={styles.button} onPress={() => { handleSortChange(s.id) }} key={s.id}>
+          <TouchableOpacity
+            style={styles.button}
+            accessibilityRole="tab"
+            accessibilityLabel={s.label}
+            accessibilityState={{ selected: activeId == s.id }}
+            onPress={() => { handleSortChange(s.id) }}
+            key={s.id}
+          >
             <Text style={{ ...styles.buttonText, borderBottomColor: activeId == s.id ? theme['c-primary-background-active'] : 'transparent' }} color={activeId == s.id ? theme['c-primary-font-active'] : theme['c-font']}>{s.label}</Text>
           </TouchableOpacity>
         ))
@@ -62,8 +69,7 @@ const styles = createStyle({
     // paddingRight: 5,
   },
   button: {
-    // height: 38,
-    // lineHeight: 38,
+    minHeight: 44,
     justifyContent: 'center',
     paddingLeft: 14,
     paddingRight: 14,

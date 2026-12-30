@@ -45,7 +45,7 @@ const DownloadRow = memo(({ item, error, onPlay, onShowMenu }) => {
       styles.row,
       {
         borderColor: theme['c-border-background'],
-        backgroundColor: isCompleted ? theme['c-primary-light-800-alpha-500'] : 'rgba(0,0,0,0.03)',
+        backgroundColor: isCompleted ? theme['c-primary-light-800-alpha-500'] : theme['c-primary-alpha-900'],
       },
     ]}>
       <Icon name="music_time" size={16} color={isCompleted ? theme['c-primary-font-active'] : theme['c-primary-font']} />

@@ -4,6 +4,7 @@ import { Icon } from '@/components/common/Icon'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { setSpText } from '@/utils/pixelRatio'
+import { useI18n } from '@/lang'
 
 const styles = createStyle({
   content: {
@@ -36,8 +37,10 @@ const styles = createStyle({
   },
   clearBtn: {
     height: '70%',
+    minWidth: 32,
     paddingLeft: 5,
     paddingRight: 5,
+    alignItems: 'center',
     justifyContent: 'center',
     // backgroundColor: 'rgba(0,0,0,0.2)',
   },
@@ -61,6 +64,7 @@ export interface InputType {
 export default forwardRef<InputType, InputProps>(({ onChangeText, onClearText, clearBtn, style, size = 14, ...props }, ref) => {
   const inputRef = useRef<TextInput>(null)
   const theme = useTheme()
+  const t = useI18n()
   // const scaleClearBtn = useRef(new Animated.Value(0)).current
 
   useImperativeHandle(ref, () => ({
@@ -123,7 +127,13 @@ export default forwardRef<InputType, InputProps>(({ onChangeText, onClearText, c
       <Animated.View style={{ ...styles.clearBtnContent, transform: [{ scale: scaleClearBtn }] }}> */}
         {clearBtn
           ? <View style={styles.clearBtnContent}>
-              <TouchableOpacity style={styles.clearBtn} onPress={clearText}>
+              <TouchableOpacity
+                style={styles.clearBtn}
+                accessibilityRole="button"
+                accessibilityLabel={t('clear_input')}
+                hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                onPress={clearText}
+              >
                 <Icon name="remove" color={theme['c-primary-dark-100-alpha-500']} size={11} />
               </TouchableOpacity>
             </View>

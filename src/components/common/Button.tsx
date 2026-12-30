@@ -35,6 +35,7 @@ export default forwardRef<BtnType, BtnProps>(({ ripple: propsRipple = {}, disabl
     <Pressable
       android_ripple={ripple}
       disabled={disabled}
+      accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
       style={({ pressed }) => [
         { opacity: disabled ? 0.3 : pressed ? 0.7 : 1 },

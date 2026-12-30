@@ -205,3 +205,79 @@ test('play detail exposes a visible locate-in-list action and labelled header co
     assert.ok(lang.player_play_mode)
   }
 })
+
+test('shared controls expose button roles and labels', () => {
+  const button = read('src/components/common/Button.tsx')
+  assert.match(button, /accessibilityRole="button"/)
+  const dropdown = read('src/components/common/DorpDownMenu.tsx')
+  assert.match(dropdown, /accessibilityLabel/)
+  assert.match(read('src/components/SourceSelector.tsx'), /accessibilityLabel=\{t\('source_selector_label'\)\}/)
+  const input = read('src/components/common/Input.tsx')
+  assert.match(input, /accessibilityLabel=\{t\('clear_input'\)\}/)
+  assert.match(input, /hitSlop=/)
+  assert.match(read('src/screens/Home/Views/Search/HeaderBar/SearchInput.tsx'), /t\('search_placeholder'\)/)
+  const aside = read('src/screens/Home/Horizontal/Aside.tsx')
+  assert.match(aside, /accessibilityLabel=\{t\(id\)\}/)
+  for (const file of [
+    'src/components/player/PlayerBar/components/Pic.tsx',
+    'src/components/player/PlayerBar/components/Title.tsx',
+  ]) {
+    assert.match(read(file), /accessibilityLabel=.*play_detail_open/)
+  }
+})
+
+test('search and songlist navigation controls meet 44dp touch targets', () => {
+  for (const file of [
+    'src/screens/Home/Views/Search/HeaderBar/index.tsx',
+    'src/screens/Home/Views/SongList/HeaderBar/index.tsx',
+  ]) {
+    const source = read(file)
+    assert.match(source, /height: 44/)
+    assert.doesNotMatch(source, /height: 38/)
+  }
+  const sortTab = read('src/screens/Home/Views/SongList/HeaderBar/SortTab.tsx')
+  assert.match(sortTab, /accessibilityRole="tab"/)
+  assert.match(sortTab, /accessibilityState=\{\{ selected: activeId == s\.id \}\}/)
+  assert.match(sortTab, /minHeight: 44/)
+  assert.match(read('src/screens/Home/Views/SongList/HeaderBar/Tag/CurrentTagBtn.tsx'), /accessibilityLabel=/)
+  assert.match(read('src/screens/Home/Views/SongList/HeaderBar/OpenList/index.tsx'), /accessibilityLabel=\{t\('songlist_open'\)\}/)
+  assert.match(read('src/screens/Home/Views/Search/BlankView/HotSearch.tsx'), /minHeight: Touch\.minTarget/)
+  assert.match(read('src/screens/Home/Views/Search/BlankView/HistorySearch.tsx'), /minHeight: Touch\.minTarget/)
+  const songlistItem = read('src/screens/Home/Views/SongList/components/Songlist/ListItem.tsx')
+  assert.match(songlistItem, /accessibilityRole="button"/)
+  assert.match(songlistItem, /c-000/)
+  assert.doesNotMatch(songlistItem, /color="#fff"/)
+})
+
+test('lists share loading, empty and retry states', () => {
+  const state = read('src/components/common/ListState.tsx')
+  assert.match(state, /Touch\.minTarget/)
+  assert.match(state, /list_loading/)
+  assert.match(state, /list_empty/)
+  assert.match(state, /list_error/)
+  assert.match(state, /list_retry/)
+  for (const file of [
+    'src/components/OnlineList/List.tsx',
+    'src/screens/Home/Views/SongList/components/Songlist/List.tsx',
+  ]) {
+    const source = read(file)
+    assert.match(source, /ListState/)
+    assert.match(source, /ListEmptyComponent=\{emptyComponent\}/)
+    assert.match(source, /kind="error"/)
+    assert.match(source, /kind="empty"/)
+  }
+  for (const locale of ['zh-cn', 'zh-tw', 'en-us']) {
+    const lang = JSON.parse(read(`src/lang/${locale}.json`))
+    for (const key of ['list_empty', 'list_retry', 'clear_input', 'search_placeholder', 'source_selector_label', 'play_detail_open']) {
+      assert.ok(lang[key], `${locale} missing ${key}`)
+    }
+  }
+  for (const file of [
+    'src/components/OnlineList/MultipleModeBar.tsx',
+    'src/screens/Home/Views/Mylist/MusicList/MultipleModeBar.tsx',
+  ]) {
+    const source = read(file)
+    assert.doesNotMatch(source, /rgba\(0,0,0,0\)/)
+    assert.doesNotMatch(source, /<TouchableOpacity/)
+  }
+})

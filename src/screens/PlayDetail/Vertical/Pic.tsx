@@ -56,7 +56,7 @@ const styles = createStyle({
   },
   content: {
     // elevation: 3,
-    backgroundColor: 'rgba(0,0,0,0)',
+    backgroundColor: 'transparent',
     borderRadius: 4,
   },
 })
