@@ -171,6 +171,8 @@ function downloaderSetup(options = {}) {
   const onlineWriteWaits = []
   const entries = new Map()
   const activeManualEntries = new Set(options.activeManualEntries ?? [])
+  let markRemoveEntryStarted
+  const removeEntryStarted = new Promise(resolve => { markRemoveEntryStarted = resolve })
   const reservedNames = new Set()
   let stagingCounter = 0
   const settings = {
@@ -235,8 +237,12 @@ function downloaderSetup(options = {}) {
       if (activeManualEntries.has(id)) throw new Error('The item is currently playing')
       const entry = entries.get(id)
       if (!entry) return
+      if (options.removeEntryGate) {
+        markRemoveEntryStarted()
+        await options.removeEntryGate
+      }
       files.delete(entry.path)
-      entries.delete(id)
+      if (entries.get(id) === entry) entries.delete(id)
     },
   }
   const onlineCache = {
@@ -338,6 +344,7 @@ function downloaderSetup(options = {}) {
     transferRegistrations,
     onlineWriteWaits,
     activeManualEntries,
+    removeEntryStarted,
     jobs,
   }
 }
@@ -484,6 +491,32 @@ test('removing a completed task keeps its record when an active playback lease b
   await setup.removeDownloadTask(task.id, true)
   assert.equal(setup.getDownloadTasks().length, 0)
   assert.equal(setup.files.has(task.filePath), false)
+})
+
+test('a stale completed-task deletion cannot remove a concurrently created replacement task', async() => {
+  let releaseRemove
+  const removeEntryGate = new Promise(resolve => { releaseRemove = resolve })
+  const setup = downloaderSetup({ removeEntryGate })
+  await setup.downloadMusicToLocal(song(), selection())
+  const oldTask = setup.getDownloadTasks()[0]
+
+  const deleting = setup.removeDownloadTask(oldTask.id, true)
+  await setup.removeEntryStarted
+  await setup.downloadMusicToLocal(song(), selection())
+  const replacement = setup.getDownloadTasks()[0]
+  assert.equal(replacement.id, oldTask.id)
+  assert.equal(replacement.status, 'completed')
+  assert.notEqual(replacement.filePath, oldTask.filePath)
+
+  releaseRemove()
+  await deleting
+  const remaining = setup.getDownloadTasks()
+  assert.equal(remaining.length, 1)
+  assert.equal(remaining[0].id, oldTask.id)
+  assert.equal(remaining[0].status, 'completed')
+  assert.equal(remaining[0].filePath, replacement.filePath)
+  assert.equal(setup.files.has(oldTask.filePath), false)
+  assert.equal(setup.files.has(replacement.filePath), true)
 })
 
 test('removing an active download stops even job zero and cleans partial audio', async() => {
