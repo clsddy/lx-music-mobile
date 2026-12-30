@@ -424,9 +424,14 @@ const PitchSection = memo(({
       <View style={styles.sectionHeader}>
         <View style={styles.sectionHeaderTitle}>
           <Text style={styles.sectionTitle}>{t('setting_play_sound_effect_pitch')}</Text>
-          <TouchableOpacity activeOpacity={0.7} onPress={onShowTip} style={styles.tipButton}>
-            <Icon name="help" size={14} color={theme['c-font-label']} />
-          </TouchableOpacity>
+          <IconButton
+            name="help"
+            label={t('setting_play_sound_effect_pitch_help')}
+            size={14}
+            color={theme['c-font-label']}
+            style={styles.tipButton}
+            onPress={onShowTip}
+          />
         </View>
         <View style={styles.headerActions}>
           <TouchableOpacity activeOpacity={0.7} onPress={onReset} style={{ ...styles.resetButton, backgroundColor: theme['c-button-background'] }}>
@@ -908,7 +913,7 @@ const styles = createStyle({
     gap: 8,
   },
   tipButton: {
-    padding: 2,
+    marginLeft: 2,
   },
   resetButton: {
     paddingHorizontal: 10,
