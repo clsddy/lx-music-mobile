@@ -34,7 +34,7 @@ const ListItem = ({ keyword, onSearch, onRemove }: {
         name="close"
         size={10}
         color={theme['c-button-font']}
-        label={`${t('search_history_remove')}：${keyword}`}
+        label={t('search_history_remove', { name: keyword })}
         onPress={() => { onRemove(keyword) }}
       />
     </View>
