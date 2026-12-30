@@ -7,31 +7,31 @@ import Text from '@/components/common/Text'
 import StatusBar from '@/components/common/StatusBar'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import { HEADER_HEIGHT } from '@/config/constant'
-import { type InitState as CommonState } from '@/store/common/state'
-import SearchTypeSelector from '@/screens/Home/Views/Search/SearchTypeSelector'
-import { getHomePrimaryTitleKey } from '../navigation'
-
-const headerComponents: Partial<Record<CommonState['navActiveId'], React.ReactNode>> = {
-  nav_search: <SearchTypeSelector />,
-}
+import DiscoverTabs from '@/screens/Home/Views/Discover/DiscoverTabs'
+import { getHomePrimaryTitleKey, isDiscoverNavId } from '../navigation'
+import { Touch } from '@/theme/tokens'
 
 export default () => {
   const id = useNavActiveId()
   const t = useI18n()
   const statusBarHeight = useStatusbarHeight()
+  const isDiscover = isDiscoverNavId(id)
 
   return (
     <>
       <StatusBar />
       <View style={{
         ...styles.container,
-        height: scaleSizeH(HEADER_HEIGHT) + statusBarHeight,
+        height: Math.max(scaleSizeH(HEADER_HEIGHT + 6), Touch.minTarget) + statusBarHeight,
         paddingTop: statusBarHeight,
       }}>
-        <View style={styles.left}>
-          <Text style={styles.title} size={20}>{t(getHomePrimaryTitleKey(id))}</Text>
-        </View>
-        {headerComponents[id] ?? null}
+        {isDiscover
+          ? <DiscoverTabs />
+          : (
+              <View style={styles.left}>
+                <Text style={styles.title} size={20}>{t(getHomePrimaryTitleKey(id))}</Text>
+              </View>
+            )}
       </View>
     </>
   )

@@ -12,6 +12,7 @@ import searchSonglistState from '@/store/search/songlist/state'
 import { getSearchSetting, saveSearchSetting } from '@/utils/data'
 import { createStyle } from '@/utils/tools'
 import TipList, { type TipListType } from './TipList'
+import SearchTypeSelector from './SearchTypeSelector'
 import List, { type ListType } from './List'
 import { addHistoryWord } from '@/core/search/search'
 
@@ -119,6 +120,7 @@ export default () => {
         onSelectMode={searchType == 'music' && hasSearchText ? handleEnterSelectMode : undefined}
       />
       <View style={styles.content} onLayout={handleLayout}>
+        <SearchTypeSelector />
         <TipList ref={searchTipListRef} onSearch={handleSearch} />
         <List ref={listRef} onSearch={handleSearch} />
       </View>
