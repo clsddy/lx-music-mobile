@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { TouchableOpacity, View } from 'react-native'
 
 import { Icon } from '@/components/common/Icon'
+import IconButton from '@/components/common/IconButton'
 import Text from '@/components/common/Text'
 import Slider from '@/components/common/Slider'
 import { updateSetting } from '@/core/common'
@@ -140,6 +141,38 @@ const PresetAddButton = memo(({
   )
 })
 
+const UserPresetChip = ({ name, active, onPress, onRemove }: {
+  name: string
+  active: boolean
+  onPress: () => void
+  onRemove: () => void
+}) => {
+  const theme = useTheme()
+  const t = useI18n()
+  const textColor = active ? theme['c-button-font-selected'] : theme['c-button-font']
+  return (
+    <View style={[styles.presetChip, { backgroundColor: active ? theme['c-button-background-selected'] : theme['c-button-background'] }]}>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        style={styles.presetChipMain}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+        accessibilityLabel={name}
+        onPress={onPress}
+      >
+        <Text size={13} color={textColor}>{name}</Text>
+      </TouchableOpacity>
+      <IconButton
+        name="close"
+        size={10}
+        color={textColor}
+        label={`${t('setting_play_sound_effect_remove_preset_title')} ${name}`}
+        onPress={onRemove}
+      />
+    </View>
+  )
+}
+
 const EqualizerSection = memo(({
   presetId,
   previewGains,
@@ -268,24 +301,15 @@ const EqualizerSection = memo(({
             </TouchableOpacity>
           )
         })}
-        {userPresetList.map(preset => {
-          const isActive = preset.id == activeUserPresetId
-          return (
-            <TouchableOpacity
-              key={preset.id}
-              activeOpacity={0.7}
-              style={{
-                ...styles.presetButton,
-                backgroundColor: isActive ? theme['c-button-background-selected'] : theme['c-button-background'],
-              }}
-              onPress={() => { onUserPresetPress(preset) }}
-              onLongPress={() => { onUserPresetLongPress(preset) }}>
-              <Text size={13} color={isActive ? theme['c-button-font-selected'] : theme['c-button-font']}>
-                {preset.name}
-              </Text>
-            </TouchableOpacity>
-          )
-        })}
+        {userPresetList.map(preset => (
+          <UserPresetChip
+            key={preset.id}
+            name={preset.name}
+            active={preset.id == activeUserPresetId}
+            onPress={() => { onUserPresetPress(preset) }}
+            onRemove={() => { onUserPresetLongPress(preset) }}
+          />
+        ))}
         <PresetAddButton onPress={onSavePreset} disabled={saveDisabled} />
       </View>
     </View>
@@ -367,24 +391,15 @@ const EnvironmentSection = memo(({
       </View>
 
       <View style={styles.presetList}>
-        {userPresetList.map(preset => {
-          const isActive = preset.id == activeUserPresetId
-          return (
-            <TouchableOpacity
-              key={preset.id}
-              activeOpacity={0.7}
-              style={{
-                ...styles.presetButton,
-                backgroundColor: isActive ? theme['c-button-background-selected'] : theme['c-button-background'],
-              }}
-              onPress={() => { onUserPresetPress(preset) }}
-              onLongPress={() => { onUserPresetLongPress(preset) }}>
-              <Text size={13} color={isActive ? theme['c-button-font-selected'] : theme['c-button-font']}>
-                {preset.name}
-              </Text>
-            </TouchableOpacity>
-          )
-        })}
+        {userPresetList.map(preset => (
+          <UserPresetChip
+            key={preset.id}
+            name={preset.name}
+            active={preset.id == activeUserPresetId}
+            onPress={() => { onUserPresetPress(preset) }}
+            onRemove={() => { onUserPresetLongPress(preset) }}
+          />
+        ))}
         <PresetAddButton onPress={onSavePreset} disabled={disabledConvolution || saveDisabled} />
       </View>
     </View>
@@ -970,6 +985,19 @@ const styles = createStyle({
     borderRadius: 4,
     marginRight: 8,
     marginBottom: 8,
+  },
+  presetChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 4,
+    marginRight: 8,
+    marginBottom: 8,
+    paddingLeft: 8,
+  },
+  presetChipMain: {
+    justifyContent: 'center',
+    paddingRight: 4,
+    minHeight: 44,
   },
   presetAddButton: {
     minWidth: 24,
