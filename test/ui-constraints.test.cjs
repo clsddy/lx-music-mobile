@@ -116,3 +116,36 @@ test('multi-select has an explicit visible entry in each list surface', () => {
   assert.match(read('src/screens/Home/Views/Leaderboard/Horizontal/index.tsx'), /list_select_mode/)
   assert.match(read('src/screens/SonglistDetail/ActionBar.tsx'), /list_select_mode/)
 })
+
+test('seek bar is unified with a 44dp touch target and accessibility attributes', () => {
+  assert.equal(fs.existsSync(path.join(root, 'src/components/player/Progress.tsx')), false)
+  assert.equal(fs.existsSync(path.join(root, 'src/components/player/ProgressBar.tsx')), false)
+  const seekBar = read('src/components/player/SeekBar.tsx')
+  assert.match(seekBar, /height = Touch\.minTarget/)
+  assert.match(seekBar, /accessibilityRole=\{seekable \? 'adjustable' : 'progressbar'\}/)
+  assert.match(seekBar, /accessibilityValue=/)
+  assert.match(seekBar, /onAccessibilityAction=/)
+  for (const file of [
+    'src/components/player/PlayerBar/components/PlayInfo.tsx',
+    'src/screens/PlayDetail/Vertical/Player/components/PlayInfo.tsx',
+    'src/screens/PlayDetail/Horizontal/Player/PlayInfo.tsx',
+  ]) {
+    assert.match(read(file), /components\/player\/SeekBar/, `${file} should use SeekBar`)
+  }
+})
+
+test('player controls are labelled buttons', () => {
+  const playerBarControls = read('src/components/player/PlayerBar/components/ControlBtn.tsx')
+  assert.match(playerBarControls, /IconButton/)
+  assert.match(playerBarControls, /label=\{t\('play_next'\)\}/)
+  assert.match(playerBarControls, /label=\{t\(isPlay \? 'pause' : 'play'\)\}/)
+  for (const file of [
+    'src/screens/PlayDetail/Vertical/Player/components/ControlBtn.tsx',
+    'src/screens/PlayDetail/Horizontal/Player/ControlBtn.tsx',
+  ]) {
+    const source = read(file)
+    assert.match(source, /accessibilityRole="button"/)
+    assert.match(source, /accessibilityLabel=\{t\('play_prev'\)\}/)
+    assert.match(source, /accessibilityLabel=\{t\('play_next'\)\}/)
+  }
+})
