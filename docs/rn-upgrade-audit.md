@@ -1,8 +1,18 @@
 # React Native 升级可行性审计（0.73 → 新架构路线）
 
-> 状态：待执行。本文是 React Native 大版本升级的可行性审计清单与试升级方案，不是已完成的升级结论。  
-> 编写基线：2026-12-31，`main = 0f3cd622`，`ios = 802e3565`。  
+> 状态：待执行。本文是 React Native 大版本升级的可行性审计清单与试升级方案，不是已完成的升级结论。
+> 原审计代码基线：2026-12-31，`main = 0f3cd622`，`ios = 802e3565`（原始审计编写时提交）；追加路线说明时 HEAD：`main = 1f2de8b9`，`ios = 20e14f6d`。
 > 本文已经过独立只读评审修订（OpenCode 子代理 / Codex / Claude）；目标版本、可行性和实测数据一律以执行后的审计报告为准。
+
+## 适用路线说明（2026-12-31 追加）
+
+- 产品已选择 **UI 2.0 路线优先**：RN 升级、移除 RNN、React Navigation 新外壳与 UI 2.0 作为同一次发布交付；旧外壳继续生产直到切换，详见 [`docs/ui-2.0-plan.md`](ui-2.0-plan.md)。
+- 因此 **本文中“保留旧外壳 + 升级 RNN”的 Gate 与阶段只适用于 fallback 路线**，不再是主线的通过条件；主线不执行“先单独发布旧外壳升 RN”。
+- 主线采用 `docs/ui-2.0-plan.md` 的 **U0-Core → U0-UI** Gate：
+  - U0-Core 验证共同底座（RN/新架构、track-player fork、自研原生模块），失败则降低 RN 目标或 NO-GO，不能靠 RNN 回退解决。
+  - U0-UI 验证 React Navigation + HeroUI Native/Uniwind 等 UI 依赖与预览；仅此 Gate 失败才考虑回退旧外壳 + RNN 8 或其他 UI 库。
+- 本文的工具链/版本矩阵、Node 要求、`--skip-spm` CocoaPods 路线、`min_ios_version_supported` 实测、证据归档、性能基线和文件拆分原则仍可复用；具体执行以 UI 计划中的 Gate 为准。
+- 卸载恢复/每日增量备份独立为 Track B，先于 UI 2.0 在当前旧外壳发布，详见 [`docs/uninstall-recovery-plan.md`](uninstall-recovery-plan.md)；UI 2.0 必须兼容其 `backup-v1` 备份。
 
 ## 1. 目标与非目标
 
@@ -48,7 +58,9 @@
 
 ## 3. 版本决策（不预设结论）
 
-- **首选候选**：`react-native 0.89.x` + `react-native-navigation 8.9.x` + `react ^19.3.0`（以 0.89.1 为例，`engines.node` 为 `^22.13.0 || ^24.3.0 || >=26.0.0`，peer 要求 `react ^19.3.0`、`@types/react ^19.1.1`）。这是候选，不是已验证事实。
+> **仅 fallback 路线**：以下 RNN 8.9 目标、兼容性决策与验证仅适用于“保留旧外壳升级”的回退路线。UI 2.0 主线不预选 RNN，目标栈与 Gate 见 [`docs/ui-2.0-plan.md`](ui-2.0-plan.md)。
+
+- **首选候选（fallback）**：`react-native 0.89.x` + `react-native-navigation 8.9.x` + `react ^19.3.0`（以 0.89.1 为例，`engines.node` 为 `^22.13.0 || ^24.3.0 || >=26.0.0`，peer 要求 `react ^19.3.0`、`@types/react ^19.1.1`）。这是候选，不是已验证事实。
 - **必须由 Gate 0 决定**：RNN 8.9.0 实际支持到哪个 RN？RNN 7.39.2 能否配某个 0.82+ RN？`react-native-track-player` fork（2.1.2）在新架构/目标 RN 下能否编译和播放？Gate 0 还要从安装包 `react_native_pods.rb` 读取实际 `min_ios_version_supported` 并记录（0.89 公开资料/实测候选为 15.1，未核实前不当作既定事实）。
 - 回退顺序不写死 0.83/0.84：用 `npm view`、官方 Release/安装文档、最小工程实际编译结果确认后锁定精确版本。**如果没有任何可行组合（含替换导航库或维护 RNN fork 的评估），直接 NO-GO，不进入全仓升级。**
 - 当前 `Node 18`（`.nvmrc`/`engines`）与 RN 0.89 的 Node 要求不符，必须升级；RN 0.89 的 `min_ios_version_supported` 需从安装包 `react_native_pods.rb` 实测确认（公开候选为 15.1），当前工程/podspec/构建脚本仍 13.4，Gate 0 确认后统一升级。
@@ -88,6 +100,8 @@
 | --- | --- | --- | --- | --- | --- | --- |
 
 ### 5.1 Gate 0：先验证高风险组合（必须在全仓升级前，独立于 spike 工作区）
+
+> **主线适用性提示**：本节验证 RNN 的 Gate 仅用于“保留旧外壳”的 fallback 路线。UI 2.0 主线请按 `docs/ui-2.0-plan.md` 拆分为 U0-Core（RN/新架构/track-player/自研原生模块）与 U0-UI（React Navigation/HeroUI/Uniwind 等）；U0-Core 可复用本节命令与证据规范，但 RNN 8.9 兼容不是 U0-Core 的通过条件。
 
 - [ ] 记录环境到 `$EVIDENCE/preflight.txt`：`node -v`、`npm -v`、`xcodebuild -version`、`swift --version`、`ruby -v`、`pod --version`、`bundle --version`。
 - [ ] **先切换 Node**：当前 `.nvmrc=v18` 不满足 RN 0.89，Gate 0 前按目标版本用 nvm/volta 切换到 Node 22/24（记录 `which node && node -v`），避免旧 Node 被误判为版本不兼容。
@@ -227,7 +241,9 @@ xcrun simctl spawn "$DEVICE" log show --last 30s --style compact \
 
 ## 7. GO / NO-GO 与回退
 
-### 建议合并（GO）必须同时满足
+> **仅 fallback 路线**：本节 GO/NO-GO 与“回退阶梯”针对保留旧外壳升级（RNN 路线）。UI 2.0 主线的 GO 以 [`docs/ui-2.0-plan.md`](ui-2.0-plan.md) 的 U0-Core → U0-UI 与验收矩阵为准；本文规则只在 U0-UI 失败后决定走 RNN fallback 时使用。
+
+### 建议合并（GO）必须同时满足（fallback）
 
 1. Gate 0 已给出**有官方或实测依据**的目标 RN + RNN + track-player 组合；非“可能支持”。优先 `0.89 + RNN 8.9` 实测通过，否则退到已验证可用的 0.82+ 组合。
 2. 完整 `npm ci`（无 `--ignore-scripts`）成功；全部 patch 锚点命中；新的 `verify:ios` 日志无 `Skip .*patch`；补丁失配回归测试通过。
@@ -281,10 +297,12 @@ xcrun simctl spawn "$DEVICE" log show --last 30s --style compact \
 - 混合文件（package.json/dependencies-patch.js/verify-ios.sh）逐 hunk 说明
 ```
 
-## 9. Agent 执行提示词
+## 9. Agent 执行提示词（仅 fallback 路线）
+
+> 仅当 UI 2.0 的 U0-UI 失败并决定走“保留旧外壳 + RNN 升级”时使用。UI 2.0 主线请使用 [`docs/ui-2.0-plan.md`](ui-2.0-plan.md) 的 U0-Core → U0-UI 流程，不要直接投喂本提示词。
 
 ```text
-任务：对落雪音乐移动端做 React Native 升级可行性审计 + 试升级，目标 0.82+ 新架构版本（首选 0.89 + RNN 8.9，但必须 Gate 0 实测确认）。
+[fallback 专用] 任务：对落雪音乐移动端做 React Native 升级可行性审计 + 试升级，目标是保留旧外壳的 RNN 路线（0.82+ 新架构版本，首选 0.89 + RNN 8.9，但必须 Gate 0 实测确认）。此任务不适用于 UI 2.0 主线（主线见 docs/ui-2.0-plan.md）。
 
 基线：发布 iOS 代码在 ios 分支（802e3565）；main=0f3cd622。禁止直接修改正式 main/ios，禁止 push 任何分支，禁止 tag/Release/feed 改动；主代理独占 git add/commit/merge，写入型子代理不得改 git 元数据、不得 commit/push/tag；不要手改 src/theme/themes/themes.ts，不删除/弱化测试，不改发布工作流发布语义（只输出已验证/建议 diff）。
 
