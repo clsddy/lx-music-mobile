@@ -12,7 +12,7 @@
   - U0-Core 验证共同底座（RN/新架构、track-player fork、自研原生模块），失败则降低 RN 目标或 NO-GO，不能靠 RNN 回退解决。
   - U0-UI 验证 React Navigation + HeroUI Native/Uniwind 等 UI 依赖与预览；仅此 Gate 失败才考虑回退旧外壳 + RNN 8 或其他 UI 库。
 - 本文的工具链/版本矩阵、Node 要求、`--skip-spm` CocoaPods 路线、`min_ios_version_supported` 实测、证据归档、性能基线和文件拆分原则仍可复用；具体执行以 UI 计划中的 Gate 为准。
-- 卸载恢复/每日增量备份独立为 Track B，先于 UI 2.0 在当前旧外壳发布，详见 [`docs/uninstall-recovery-plan.md`](uninstall-recovery-plan.md)；UI 2.0 必须兼容其 `backup-v1` 备份。
+- 卸载恢复/完整备份独立为 Track B Lite，先于 UI 2.0 在当前旧外壳发布，详见 [`docs/uninstall-recovery-plan.md`](uninstall-recovery-plan.md)；UI 2.0 必须兼容其 `backup-lite-v1` 备份。
 
 ## 1. 目标与非目标
 
