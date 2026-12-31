@@ -20,7 +20,7 @@
 |------|------|
 | **发布线与平台** | 只维护 iOS 发布线：`ios` 分支承载发布与原生实现，`.github/workflows/ios-ipa.yml` 构建无签名 IPA，打 `ios-vX.Y.Z` tag 发布。不发布 Android APK、Xiaomi 或 macOS 版本。 |
 | **iOS 原生能力** | 在 `ios` 分支维护 iOS 原生模块与 CocoaPods 补丁，包括原生音频/音效、流式 FLAC、NowPlaying、缓存、文件选择与外置文件目录等；共享播放器/下载/列表/主题逻辑基于上游稳定版维护改动并保持跨平台复用。 |
-| **下载与媒体库** | 支持在线列表/歌单下载、外置下载文件夹（Files / iCloud Drive 等文件 Provider）与本地媒体库索引；沙盒回退和可选副本按 iOS 沙盒规则清理，卸载恢复与每日备份计划见 [docs/uninstall-recovery-plan.md](docs/uninstall-recovery-plan.md)。 |
+| **下载与媒体库** | 支持在线列表/歌单下载、外置下载文件夹（Files / iCloud Drive 等文件 Provider）与本地媒体库索引；沙盒回退和可选副本按 iOS 沙盒规则清理，卸载恢复与完整备份计划见 [docs/uninstall-recovery-plan.md](docs/uninstall-recovery-plan.md)。 |
 | **开发与验证** | 共享改动先进入 `main` 再合入 `ios`；提供 `npm run verify` 与 `npm run verify:ios`（快速验证 + CocoaPods + 无签名 Release 构建）门禁，详见 [docs/README.md](docs/README.md)。 |
 
 友好链接：https://linux.do

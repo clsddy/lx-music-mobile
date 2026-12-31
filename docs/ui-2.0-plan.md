@@ -3,7 +3,7 @@
 > 状态：待执行。本文是 UI 2.0 的方向、路线与 Gate 计划，不是已完成的迁移结论。  
 > 编写基线（文档提交前 HEAD）：2026-12-31，`main = 1f2de8b9`，`ios = 20e14f6d`。  
 > 本文经 OpenCode 子代理 / Codex / Claude 联合只读评审并修订；技术结论一律以 U0-Core / U0-UI 实测证据为准。  
-> 关联文档：`docs/rn-upgrade-audit.md`（RN 升级审计与回退路线）、`docs/uninstall-recovery-plan.md`（卸载恢复与每日备份）。
+> 关联文档：`docs/rn-upgrade-audit.md`（RN 升级审计与回退路线）、`docs/uninstall-recovery-plan.md`（卸载恢复与完整备份）。
 
 ## 1. 目标与非目标
 
@@ -31,7 +31,7 @@
 - 当前旧版（RN 0.73 / RNN 7）/ 旧外壳继续留在生产，直到新外壳完整验收并单次切换。
 - 功能开关只用于内部灰度/验证，不宣称“RN 升级”和“UI 重写”分开发布。
 - 回滚依靠保留上一版 IPA + 外部备份恢复；**不承诺降级安装一定保留沙盒数据**，按换包风险处理。
-- 备份恢复作为独立 Track B，先于 UI 2.0 在当前旧外壳发布（不依赖 RN 升级），让用户在大切换前已有数据安全网。
+- 备份恢复作为独立 Track B Lite，先于 UI 2.0 在当前旧外壳发布（不依赖 RN 升级），让用户在大切换前已有数据安全网。
 - 本路线不执行 `docs/rn-upgrade-audit.md` 中“保留旧外壳升级 RNN 8”的发布路径；该审计文档只保留其工具链/Gate 0 命令/证据规范与 fallback 价值。
 
 ### 2.2 目标技术栈（候选，版本由 U0 锁定）
@@ -52,11 +52,11 @@
 
 1. **U0-Core 失败**：降低 RN 目标版本或整体 NO-GO；RNN 回退不能解决共同底座问题（旧外壳同样依赖 RN、track-player 和自研原生模块）。
 2. **U0-UI 失败**：才考虑回退到“保留旧外壳 + RNN 升级”（按 `docs/rn-upgrade-audit.md`），或改用其他 UI 方案；此时重新评估是否继续 UI 2.0。
-3. **U0 通过但全量实施风险暴露**：保留旧版 IPA 与 Track B 外部备份；不切换发布线，回到分支继续修复或决策。
+3. **U0 通过但全量实施风险暴露**：保留旧版 IPA 与 Track B Lite 外部备份；不切换发布线，回到分支继续修复或决策。
 
 ## 3. Gate 体系与执行顺序
 
-### 3.1 P0：真实视觉预览（可先做，不阻塞 Track B）
+### 3.1 P0：真实视觉预览（可先做，不阻塞 Track B Lite）
 
 - 位置：独立 `/private/tmp` 最小 bare RN 0.89 工程，不碰主仓库，不提交生成物。
 - 范围：接 HeroUI Native + Uniwind + React Navigation；映射现有 `green` 亮色与 `ming` 暗色；做两屏（首页/音乐库 + 播放详情，或经确认的其他第二屏）；模拟器运行并截图。
@@ -98,10 +98,10 @@ npx @react-native-community/cli@latest init U0Core --version <react-native-exact
 ### 3.4 实施顺序
 
 1. 落盘本计划、`docs/uninstall-recovery-plan.md` 并更新 `docs/rn-upgrade-audit.md` 路线说明。
-2. Track B（备份恢复）与 P0 视觉预览并行；P0 不等待 U0-Core。
+2. Track B Lite（备份恢复）与 P0 视觉预览并行；P0 不等待 U0-Core。
 3. U0-Core → U0-UI（均在 `/private/tmp`，不污染正式分支）。
 4. U0 通过且预览方向确认后，在长期分支/worktree 做最小纵向切片：真实媒体库/播放/设置/主题 + 新外壳，再接全量屏幕；旧版继续保持生产，直到完整验收和切换。
-5. 切换前用 Track B 的真实旧备份样本做恢复回归；切换后按 §6 验收。
+5. 切换前用 Track B Lite 的真实旧备份样本做恢复回归；切换后按 §6 验收。
 
 ### 3.5 估算（非承诺）
 
@@ -149,11 +149,11 @@ npx @react-native-community/cli@latest init U0Core --version <react-native-exact
 | 导航外壳 | 主路径切换、返回手势、modal/弹层、深链、状态恢复、无 RNN 残留 | 真机转场手感、后台恢复 |
 | 业务核心 | 播放/暂停/队列/恢复播放、媒体库/列表/下载/缓存/设置快照/源归档回归 | 真机后台/锁屏音频、音频路由、通知/NowPlaying |
 | 性能 | Release 模拟器冷启动与 60 次导航内存趋势（沿用 `rn-upgrade-audit` 性能方法；注意 `build` 为生成物）；UI 帧率/长列表抽样 | 真机滚动/发热/耗电 |
-| 兼容/恢复 | 同 Bundle ID 安装与本地数据；Track B 旧备份 → UI 2.0 恢复；旧 data key/格式迁移 | 同签名覆盖升级、换签名卸载重装后外部备份恢复、Keychain/真实 iCloud 行为（后二者按恢复文档的真机边界） |
+| 兼容/恢复 | 同 Bundle ID 安装与本地数据；Track B Lite 旧备份 → UI 2.0 恢复；旧 data key/格式迁移 | 同签名覆盖升级、换签名卸载重装后通过系统文件选择器从外部备份恢复、Keychain/真实 iCloud 行为（后二者按恢复文档的真机边界） |
 
 - 不可回归：Bundle ID `cn.toside.music.mobile`、既有存储 key 与数据格式、外置下载文件夹路径/书签语义、设置快照白名单、媒体库 lease/原子写、歌单和备份导出兼容。
 - UI 2.0 的共享测试需覆盖：主题 adapter、路由/返回、备份恢复入口、错误状态与无障碍标签；`npm run verify` 必过；涉及 iOS 原生改动时 `npm run verify:ios` 必过且日志不得有静默 Skip。
-- Track B 的 `backup-v1` 是旧外壳先发布的格式：UI 2.0 必须保留真实旧备份样本并将“Track B 备份 → UI 2.0 恢复”作为回归门禁；如发现格式缺陷，按恢复文档的版本迁移策略升级，不能在两处各自改格式。
+- Track B Lite 的 `backup-lite-v1` 是旧外壳先发布的格式：UI 2.0 必须保留真实旧备份样本并将“Track B Lite 备份 → UI 2.0 恢复”作为回归门禁；如发现格式缺陷，按恢复文档的版本迁移策略升级，不能在两处各自改格式。
 
 ## 7. 分支、交付与证据
 
@@ -164,7 +164,7 @@ npx @react-native-community/cli@latest init U0Core --version <react-native-exact
   - P0：预览截图、主题映射说明、构建/运行日志、局限说明。
   - U0-Core：兼容性矩阵（RN/New Arch/track-player/10 模块）、精确版本、失败/修复日志、GO/NO-GO 建议。
   - U0-UI：渲染/导航/主题预览证据、Expo/原生依赖增量、版本锁定与风险清单。
-  - 实施阶段：纵向切片验收记录、全量测试与真机矩阵、切换/回滚步骤、Track B 兼容回归证据。
+  - 实施阶段：纵向切片验收记录、全量测试与真机矩阵、切换/回滚步骤、Track B Lite 兼容回归证据。
 
 ## 8. 风险清单
 
@@ -172,4 +172,4 @@ npx @react-native-community/cli@latest init U0Core --version <react-native-exact
 - Expo 模块依赖（`expo-blur`、`@expo/metro-config`）可能带入 `expo-modules-core`/autolinking 或 config-plugin 变化；边界固定在“库方式引入、不 CNG/prebuild”。
 - RNN 移除牵涉 AppDelegate 生命周期、原生弹层、深链、NowPlaying/文件导入等，需在 U0-UI 后单独列文件级清单。
 - 动态主题/自定义背景图、动态字号、状态栏与对比度是 HeroUI 设计 token 之外的现有契约，adapter 不能只映射几个基础色。
-- 大切换风险通过旧版保留、Track B 先发、外部备份恢复和 U0 Gate 控制；不以“功能开关”冒充可分开发布。
+- 大切换风险通过旧版保留、Track B Lite 先发、外部备份恢复和 U0 Gate 控制；不以“功能开关”冒充可分开发布。
