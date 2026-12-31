@@ -18,14 +18,10 @@
 
 | 模块 | 说明 |
 |------|------|
-| **底部导航** | 新增 `BottomBar`（`src/screens/Home/components/BottomBar.tsx`），横版 / 竖版首页接入；`LIST_IDS` 增加 `download` 页签（`src/config/constant.ts`）。 |
-| **下载到本地** | 在线列表、我的歌单列表菜单支持下载（`OnlineList`、`Mylist/MusicList` 的 `ListMenu` / `listAction`）。核心逻辑在 `src/core/music/downloader.ts`。 |
-| **保存路径（Android）** | 使用系统公共目录 **`Download/lxmusic`**（`src/utils/fs.ts` 中 `getMusicDownloadDirectoryPath` / `ensureMusicDownloadDirectory`），便于在系统文件管理器的「下载」里找到；iOS 为应用沙盒 `Documents/download/lxmusic`。下载完成后 Android 会 `scanFile` 便于媒体库识别。 |
-| **存储权限** | Android 在写入公共下载目录前调用 `requestStoragePermission`（`src/utils/tools.ts`，非 Android 直接视为已授权）；拒绝或「不再询问」时 Toast / 弹窗引导前往系统设置（多语言文案见 `src/lang/*.json`）。 |
-| **下载音质与 CDN** | 下载取链音质与 **设置 → 播放音质** 一致（`getPlayQuality` + `getMusicUrl`）；下载请求附带各音源常见 **`Referer`**，减轻高码率直链 403。默认示例配置里 `player.playQuality` 为 `320k`（`src/config/defaultSetting.ts`，可按需调整）。 |
-| **下载页** | `src/screens/Home/Views/Download/index.js`：展示本地下载列表、刷新等。 |
-| **界面** | `PlayerBar` 等样式调整；`PactModal` 等小改动。 |
-| **Android 工程** | `android/build.gradle`、`gradle.properties`、`gradle-wrapper.properties` 等为本地可打包环境调整（若你环境不同请自行对齐）。 |
+| **发布线与平台** | 只维护 iOS 发布线：`ios` 分支承载发布与原生实现，`.github/workflows/ios-ipa.yml` 构建无签名 IPA，打 `ios-vX.Y.Z` tag 发布。不发布 Android APK、Xiaomi 或 macOS 版本。 |
+| **iOS 原生能力** | 在 `ios` 分支维护 iOS 原生模块与 CocoaPods 补丁，包括原生音频/音效、流式 FLAC、NowPlaying、缓存、文件选择与外置文件目录等；共享播放器/下载/列表/主题逻辑跟随上游稳定版并保持跨平台复用。 |
+| **下载与媒体库** | 支持在线列表/歌单下载、外置下载文件夹（Files / iCloud Drive 等文件 Provider）与本地媒体库索引；沙盒回退和可选副本按 iOS 沙盒规则清理，卸载恢复与每日备份计划见 [docs/uninstall-recovery-plan.md](docs/uninstall-recovery-plan.md)。 |
+| **开发与验证** | 共享改动先进入 `main` 再合入 `ios`；提供 `npm run verify` 与 `npm run verify:ios`（快速验证 + CocoaPods + 无签名 Release 构建）门禁，详见 [docs/README.md](docs/README.md)。 |
 
 友好链接：https://linux.do
 
@@ -47,7 +43,9 @@
 所用技术栈：
 
 - React Native
-- Redux
+- TypeScript
+- iOS 原生模块与 CocoaPods（`ios` 分支）
+- 升级、UI 2.0 与备份恢复计划见 [docs/README.md](docs/README.md)（待执行，以 Gate 实测为准）
 
 发布与平台状态：
 
@@ -58,13 +56,13 @@
 *桌面版项目地址：<https://github.com/lyswhut/lx-music-desktop>*<br>
 *LX Music 项目发展调整与新项目计划：https://github.com/lyswhut/lx-music-desktop/issues/1912*
 
-软件变化请查看[更新日志](https://github.com/lyswhut/lx-music-mobile/blob/master/CHANGELOG.md)。
+软件变化请查看[更新日志](CHANGELOG.md)。
 
 软件下载请查看 [本 fork 的 GitHub Releases](https://github.com/clsddy/lx-music-mobile/releases)。
 
 使用常见问题请参阅[移动版常见问题](https://lyswhut.github.io/lx-music-doc/mobile/faq)。
 
-目前本项目的原始发布地址只有 [**GitHub**](https://github.com/lyswhut/lx-music-mobile/releases)，其他渠道均为第三方转载发布，与本项目无关！
+本 fork 的正式发布渠道只有 [**GitHub Releases**](https://github.com/clsddy/lx-music-mobile/releases)；其他渠道的转载或二次分发与本 fork 无关！
 
 为了提高使用门槛，本软件内的默认设置、UI 操作不以新手友好为目标，所以使用前建议先根据你的喜好浏览调整一遍软件设置，阅读一遍[音乐播放列表机制](https://lyswhut.github.io/lx-music-doc/mobile/faq/playlist)。
 
@@ -74,22 +72,13 @@
 
 ## 贡献代码
 
-本项目欢迎 PR，但为了 PR 能顺利合并，需要注意以下几点：
+本仓库是独立下游 fork，不向上游 `lyswhut/lx-music-mobile` 推送分支、标签或 PR。欢迎在本 fork 提交 Issue 反馈问题；如需贡献代码，请先开 Issue 说明，并按以下约定：
 
-- 对于添加新功能的 PR，建议在提交 PR 前先创建 Issue 进行说明，以确认该功能是否确实需要；
-- 对于修复 bug 的 PR，请提供修复前后的说明及重现方式；
-- 对于其他类型的 PR，则适当附上说明。
-
-贡献代码步骤：
-
-1. 参照[源码使用方法](https://lyswhut.github.io/lx-music-doc/mobile/use-source-code)设置开发环境；
-2. 克隆本仓库代码并切换至 `dev` 分支进行开发；
-3. 提交 PR 至 `dev` 分支。
-
-<!--
-## 用户界面
-
-<p><img width="100%" src="https://github.com/lyswhut/lx-music-mobile/blob/master/doc/images/app.png" alt="lx-music mobile UI"></p> -->
+- 新功能或行为改动先说明使用场景，确认是否属于本 fork 的 iOS 发布线范围；
+- Bug 修复请附上复现步骤、预期结果和实际结果；
+- 只改 iOS 专属内容（`ios/`、Podfile、AppDelegate、iOS 工作流等）时直接基于 `ios` 分支；共享代码（`src/`、依赖、脚本等）先进入 `main`，再合入 `ios`，不要只在 `ios` 单独维护共享逻辑；
+- 提交前阅读 [AGENTS.md](AGENTS.md) 与 [docs/development.md](docs/development.md)，运行 `npm run verify`；涉及 iOS 原生、Podfile 或补丁链时运行 `npm run verify:ios`；
+- 主代理/维护者独占 Git 写操作（add/commit/merge/tag/push）；不自动推送分支、不创建或覆盖 tag/Release。
 
 ## 项目协议
 
