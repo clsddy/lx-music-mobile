@@ -12,7 +12,7 @@
 
 - [rn-upgrade-audit.md](rn-upgrade-audit.md)：React Native 0.73 → 新架构升级审计；其中 RNN 路线仅作为“保留旧外壳”的 fallback，主线见 UI 2.0 计划。
 - [ui-2.0-plan.md](ui-2.0-plan.md)：UI 2.0 重设计路线、P0 真实预览、U0-Core / U0-UI Gate、主题适配与导航迁移。
-- [uninstall-recovery-plan.md](uninstall-recovery-plan.md)：Track B Lite 完整备份与恢复（`backup-lite-v1` 单文件、手动导出导入 + 简单自动快照、版本校验与回滚；加密/增量后置）。
+- [uninstall-recovery-plan.md](uninstall-recovery-plan.md)：Track B Lite 完整备份与恢复（`backup-lite-v1` 单文件、手动导出导入 + 每日一次简单自动快照、版本校验与回滚；加密/增量后置）。
 
 ## 平台调研
 
