@@ -38,7 +38,7 @@
 - 新构建的更新检查读取 `ios` 分支的 `publish/version.json`；先让 tag/Release 成功，再推进 feed。
 - 历史 `master` / `xiaomi` 与旧小米通道仅保留在旧仓库作兼容与回滚参考；新仓库不再构建或发布 Android 包。
 
-开发、验证与同步流程见 [docs/development.md](docs/development.md)、[docs/upstream-sync.md](docs/upstream-sync.md) 和 [docs/release-channels.md](docs/release-channels.md)。
+文档总索引见 [docs/README.md](docs/README.md)；开发、验证与同步流程见 [docs/development.md](docs/development.md)、[docs/upstream-sync.md](docs/upstream-sync.md) 和 [docs/release-channels.md](docs/release-channels.md)。
 
 ---
 
